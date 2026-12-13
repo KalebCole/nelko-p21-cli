@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-`nelko-p21` prepares and submits 14 × 40 mm labels to one paired Nelko P21 on macOS. Every command speaks a stable JSON envelope, every failure says whether the job may have printed, and nothing opens Bluetooth unless you say `--yes`.
+`nelko-p21` prepares and submits 14 × 40 mm labels to one paired [Nelko P21](https://nelko.com/products/nelko-p21-portable-bluetooth-label-printer) on macOS. Every command speaks a stable JSON envelope, every failure says whether the job may have printed, and nothing opens Bluetooth unless you say `--yes`.
 
 A successful submission means the printer returned an acknowledgement. It does not confirm paper output.
 
