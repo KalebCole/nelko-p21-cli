@@ -57,4 +57,4 @@ The rendered label says `P21 LIVE TEST`, `RFCOMM OK`, `2026-09-14`, and `ONE LAB
 
 ## Subsequent evidence
 
-This document records the transport boundary observed during the initial probe. The later fourteen-label run and its acceptance evidence are recorded on [issue #4](https://github.com/KalebCole/nelko-p21-cli/issues/4#issuecomment-5672455769). Product success semantics are intentionally not inferred from this historical probe; the current Wayfinder map tracks that decision separately.
+This document records the transport boundary observed during the initial probe. The later fourteen-label run and its acceptance evidence are recorded on [issue #4](https://github.com/KalebCole/nelko-p21-cli/issues/4#issuecomment-5672455769). See the [candidate protocol](protocol.md) for the current acknowledgement contract.
