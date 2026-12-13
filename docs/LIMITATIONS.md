@@ -2,9 +2,11 @@
 
 ## Platform support
 
-v0.0.2 supports macOS 13 or later only. Bluetooth access goes through the `Transport` and `Session` protocols in `NelkoP21Core`. The only backend is the macOS IOBluetooth adapter in `NelkoP21Bluetooth`, which handles the native connection checks, RFCOMM channel selection, and error mapping. Linux and Windows backends are not implemented and would plug in behind the same protocols.
+v0.0.3 keeps the Swift build on macOS 13 or later and adds a Rust build for Linux. Windows is unsupported. The macOS build continues to use native IOBluetooth. On Linux, direct RFCOMM needs a paired printer, a Bluetooth adapter with kernel RFCOMM support, and permission to open the socket. Paired device discovery uses `bluetoothctl devices Paired` when available. If discovery is unavailable, you can bind channel 1 with `rfcomm bind` and pass `--device /dev/rfcomm0` with `--yes`. Binding may require administrator privileges; opening the tty requires read and write access. See the [Linux quick start](../README.md#linux) for source and static musl builds and binding instructions.
 
-Rendering in `NelkoP21Core/Raster.swift` uses CoreGraphics, CoreText, and ImageIO for drawing, text, and PNG handling. Adding a Bluetooth backend alone would leave this separate portability gap. A port also needs to replace or adapt the Darwin file I/O and CLI entry point.
+`doctor` checks for a kernel adapter on Linux. It does not test whether the adapter is powered or prove that a connection will work. No adapter or no discovery utility can mean an empty `devices` result. The Linux stream uses a conservative fixed write size; the `mtu` field reports this size rather than a negotiated value.
+
+Swift uses CoreText for text, while Linux uses a built-in ASCII bitmap font. Linux displays a replacement glyph for unsupported characters. The same text may fit or look different depending on the platform. For matching job bytes, use a static PNG with exact black and white pixels. Linux thresholds PNG sample values after compositing onto white; Swift also applies system color management. Color profiles and borderline colors may therefore affect the bitmap differently. The shared fixtures check exact monochrome pixels and an RGBA PNG with transparency and threshold cases.
 
 ## Verified live in prototype runs
 
@@ -23,4 +25,4 @@ Rendering in `NelkoP21Core/Raster.swift` uses CoreGraphics, CoreText, and ImageI
 - The binary has no distribution signature or Apple notarization. First-run macOS Bluetooth permission (TCC) behavior for the CLI is unverified in CI. A one-time Bluetooth permission prompt or pairing step in macOS may be required.
 - Reconnect after a power cycle has no proven automation beyond the ACL wait and bounded retry for `0xe00002bc`.
 - `config` can set auto-off and beep, then verify the requested values by reading them back. Persistence across a power cycle is unverified. There are no firmware or reset commands.
-- This candidate's end-to-end live behavior, including the independently generated PNG input path, awaits the [live acceptance checklist](live-acceptance.md).
+- Linux RFCOMM and tty operation have not been verified against a physical printer. Automated tests cover the tty exchange with a pseudo-terminal. Use the [live acceptance checklist](live-acceptance.md) for a first hardware run.

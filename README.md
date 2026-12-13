@@ -6,13 +6,15 @@
   </picture>
 </p>
 
-`nelko-p21` prepares and submits 14 × 40 mm labels to one paired [Nelko P21](https://nelko.com/products/nelko-p21-portable-bluetooth-label-printer) on macOS. Every command speaks a stable JSON envelope, every failure says whether the job may have printed, and nothing opens Bluetooth unless you say `--yes`.
+`nelko-p21` prepares and submits 14 × 40 mm labels to one paired [Nelko P21](https://nelko.com/products/nelko-p21-portable-bluetooth-label-printer) on macOS and Linux. Every command speaks a stable JSON envelope, every failure says whether the job may have printed, and nothing opens Bluetooth unless you say `--yes`.
 
 A successful submission means the printer returned an acknowledgement. It does not confirm paper output.
 
 [Quick start](#quick-start) · [For agents](#for-agents) · [Commands](#commands) · [Exit codes](#exit-codes) · [Architecture](#architecture-and-platform-support) · [Limitations](#limitations)
 
 ## Quick start
+
+### macOS
 
 Use macOS 13 or later and Swift 5.9 or later. The package has no third-party dependencies.
 
@@ -25,7 +27,48 @@ install -m 755 .build/release/nelko-p21 "$HOME/.local/bin/nelko-p21"
 
 Add `$HOME/.local/bin` to your `PATH` to run `nelko-p21` directly.
 
-These three commands never touch Bluetooth. Start here:
+On macOS, pair the P21 once in Bluetooth settings before using a live command.
+
+### Linux
+
+With a current stable Rust toolchain, build from the repository root:
+
+```sh
+cargo build --manifest-path linux/Cargo.toml --release --locked
+mkdir -p "$HOME/.local/bin"
+install -m 755 linux/target/release/nelko-p21 "$HOME/.local/bin/nelko-p21"
+```
+
+For a static x86-64 Linux binary, use a Linux build host:
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+  cargo build --manifest-path linux/Cargo.toml --release --locked --target x86_64-unknown-linux-musl
+file linux/target/x86_64-unknown-linux-musl/release/nelko-p21
+```
+
+Install that binary in place of the default build if you need to run without a system C library. Both builds use the same commands.
+
+For direct Bluetooth, pair the printer in system settings, then run `nelko-p21 devices --json`. Linux uses `bluetoothctl` when available to read paired devices and opens RFCOMM channel 1 through the kernel. Use an opaque ID from `devices` when more than one P21 is paired:
+
+```sh
+nelko-p21 status --device '<opaque ID>' --yes --json
+```
+
+If you prefer the serial path, bind channel 1 using your system's `rfcomm` utility. Supply the paired printer address privately as `P21_ADDRESS`. Binding may require administrator privileges; once bound, run the CLI as a user with read and write access to the tty (often the `dialout` or `uucp` group, depending on the distribution).
+
+```sh
+sudo rfcomm bind 0 "$P21_ADDRESS" 1
+nelko-p21 status --device /dev/rfcomm0 --yes --json
+sudo rfcomm release 0
+```
+
+An explicit tty path also works without `bluetoothctl`. You can set `NELKO_P21_DEVICE=/dev/rfcomm0` to reuse it across commands.
+
+### Try it offline
+
+These three commands never touch Bluetooth:
 
 ```sh
 nelko-p21 print --text "Equipment" --text "Shelf 3" --dry-run --json
@@ -33,7 +76,7 @@ nelko-p21 preview --text "Shelf 3" --out shelf-preview.png
 nelko-p21 encode --png shelf-preview.png --out shelf.p21 --json
 ```
 
-When you are ready for hardware, pair the P21 once in macOS Bluetooth settings. Run `nelko-p21 devices` to see its name and opaque ID, then follow the [live acceptance checklist](docs/live-acceptance.md) for a first run.
+Before a first live print, follow the [live acceptance checklist](docs/live-acceptance.md).
 
 ## For agents
 
@@ -121,7 +164,7 @@ For machine-readable metadata, run `nelko-p21 schema --json --results-only`. It 
 | `encode` | Local P21 job file, byte count, and SHA-256 |
 | `print` | One job submission and its acknowledgement |
 | `print-batch` | Acknowledgements for a bounded NDJSON batch, stopping at the first failure |
-| `doctor` | Local macOS version, Bluetooth transport availability, and paired P21 count. No connection |
+| `doctor` | Local platform diagnostics, Bluetooth transport availability, and paired P21 count. No connection |
 
 Global options work before or after the command:
 
@@ -145,7 +188,7 @@ Options that belong to specific commands:
 | `--file FILE` | `print-batch`. NDJSON batch input |
 | `--max-count COUNT` | `print-batch`. 1 to 500, default 50 |
 | `--yes` | `status`, `battery`, `config`, `print`, `print-batch`. Authorizes opening Bluetooth for this run |
-| `--device SELECTOR` | Same commands as `--yes`. Exact name, opaque ID, or address (input only). Overrides `NELKO_P21_DEVICE` |
+| `--device SELECTOR` | Same commands as `--yes`. Exact name, opaque ID, address (input only), or an absolute tty path on Linux. Overrides `NELKO_P21_DEVICE` |
 | `--acl-timeout SECONDS` | Same commands as `--yes`. Wait for a busy transport to clear. Default 5 |
 | `--timeout 0\|15\|30\|60` | `config`. Auto-off timer in minutes, with 0 for never |
 | `--beep on\|off` | `config`. Enable or disable the printer beep |
@@ -202,7 +245,7 @@ A config dry run shows `commands_hex` in send order, including the final `CONFIG
 
 `preview`, `encode`, and `print` take exactly one input:
 
-- `--text LINE`, repeated 1 to 8 times. Lines are centered in bold, sized to fit the label.
+- `--text LINE`, repeated 1 to 8 times. Lines are centered and sized to fit the label. The text font differs by platform.
 - `--png FILE`, a static PNG up to 1 MiB and 284 × 96 pixels. It is thresholded to black and white and centered, never resized.
 
 `print-batch --file FILE` reads NDJSON with one object per line, such as `{"text":["First line","Second line"]}` or `{"png":"label.png"}`. The default limit is 50 jobs, and `--max-count` accepts 1 through 500. The whole batch is validated and encoded before Bluetooth opens. Details are in the [CLI contract](docs/cli-contract.md).
@@ -225,19 +268,11 @@ Exit 1 is reserved. A `transport_write_failed` exits 6 when it happens before th
 
 ## Architecture and platform support
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg">
-    <img alt="Architecture: an agent or shell calls the nelko-p21 CLI, which uses NelkoP21Core. The core holds the OS-agnostic Transport and Session protocols and an Apple-only rendering seam. v0.0.2 supports the IOBluetooth RFCOMM backend on macOS 13 or later; a Linux or Windows backend is a dashed future slot. The backend talks to the Nelko P21 over Bluetooth RFCOMM." src="docs/assets/architecture-light.svg" width="100%">
-  </picture>
-</p>
+**v0.0.3 supports macOS 13 or later and Linux.** The macOS build uses the Swift CLI, CoreText and ImageIO for rendering, and native IOBluetooth for RFCOMM. The Linux build uses the Rust crate in `linux/`, a built-in bitmap font, and either a kernel RFCOMM socket or a serial tty.
 
-*Flow: agent or shell, the CLI, `NelkoP21Core`, then the transport backend and the printer. Rendering happens inside the core.*
+Both builds share the [contract fixtures](contract/README.md) for schema, command bytes, reply decoding, error envelopes, and job encoding. Exact input pixels produce the same job bytes. Use PNG when identical output across platforms matters.
 
-**v0.0.2 supports macOS 13 or later only.** Bluetooth access goes through the `Transport` and `Session` protocols in `NelkoP21Core/P21Protocol.swift`. The only backend is the macOS IOBluetooth adapter in `NelkoP21Bluetooth`, which opens RFCOMM. Linux and Windows backends are not implemented. They would plug in behind the same protocols.
-
-Rendering is the remaining portability seam. `Raster.swift` uses CoreGraphics, CoreText, and ImageIO, so a port also needs a renderer that works without those frameworks, plus replacements for the Darwin file I/O and the CLI entry point.
+On Linux, `doctor --json` keeps the existing result keys: `macos_version` is `"not applicable"`, and `bluetooth_framework_available` reports whether a kernel Bluetooth adapter is present. If there is no adapter, `doctor` reports it as unavailable and `devices` returns an empty list. With no adapter and no explicit tty path, a live command returns `unsupported_target`.
 
 ## Limitations
 
@@ -248,7 +283,7 @@ The full list, with what was verified on hardware and what was not, lives in [do
 - **One label size.** Only 14 × 40 mm is supported. Other sizes, densities, and directions are unproven.
 - **One printer at a time.** Several paired P21s are tested with fakes, not live.
 - **Unsigned binary.** There is no signature or notarization, and first-run Bluetooth permission behavior is unverified in CI.
-- **Live acceptance is pending.** This candidate was built and tested offline. The [checklist](docs/live-acceptance.md) covers the first hardware run.
+- **Live acceptance is pending.** The Linux transports have not been verified on a physical printer. The [checklist](docs/live-acceptance.md) covers the first hardware run.
 
 ## Privacy
 

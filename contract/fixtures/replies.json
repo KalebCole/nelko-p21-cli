@@ -1,0 +1,401 @@
+[
+  {
+    "decoder": "status",
+    "hex": "00",
+    "name": "READY",
+    "result": {
+      "name": "READY",
+      "raw": 0
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "01",
+    "name": "LID_OPEN",
+    "result": {
+      "name": "LID_OPEN",
+      "raw": 1
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "02",
+    "name": "FEEDING",
+    "result": {
+      "name": "FEEDING",
+      "raw": 2
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "03",
+    "name": "PAPER_ERROR",
+    "result": {
+      "name": "PAPER_ERROR",
+      "raw": 3
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "04",
+    "name": "NO_PAPER",
+    "result": {
+      "name": "NO_PAPER",
+      "raw": 4
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "10",
+    "name": "PAUSED",
+    "result": {
+      "name": "PAUSED",
+      "raw": 16
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "20",
+    "name": "BUSY",
+    "result": {
+      "name": "BUSY",
+      "raw": 32
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "24",
+    "name": "OUT_OF_PAPER",
+    "result": {
+      "name": "OUT_OF_PAPER",
+      "raw": 36
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "30",
+    "name": "LOW_BATTERY",
+    "result": {
+      "name": "LOW_BATTERY",
+      "raw": 48
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "80",
+    "name": "OVERHEATED",
+    "result": {
+      "name": "OVERHEATED",
+      "raw": 128
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "90",
+    "name": "NO_POWER",
+    "result": {
+      "name": "NO_POWER",
+      "raw": 144
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "hex": "fe",
+    "name": "unknown",
+    "result": {
+      "name": "unknown",
+      "raw": 254
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "error": {
+      "code": "reply_wrong_length",
+      "details": {
+        "expected_bytes": 1,
+        "expected_is_minimum": false,
+        "received_bytes": 0,
+        "truncated": false
+      },
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "Expected 1 bytes in the status reply.",
+      "retryable": true
+    },
+    "hex": "",
+    "name": "empty",
+    "truncated": false
+  },
+  {
+    "decoder": "status",
+    "error": {
+      "code": "reply_wrong_length",
+      "details": {
+        "expected_bytes": 1,
+        "expected_is_minimum": false,
+        "received_bytes": 1,
+        "truncated": true
+      },
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "Expected 1 bytes in the status reply.",
+      "retryable": true
+    },
+    "hex": "00",
+    "name": "truncated",
+    "truncated": true
+  },
+  {
+    "decoder": "roll",
+    "hex": "000c011203000301121215280f0eed03",
+    "name": "stock tag",
+    "result": {
+      "roll": {
+        "batch": 3,
+        "color": "white",
+        "crc_ok": true,
+        "gap_mm": null,
+        "label_length_mm": 40,
+        "label_width_mm": 14,
+        "paper_code": "011203000301121215280F0E",
+        "roll_outer_size": 18,
+        "roll_total_length": 21,
+        "style": "gapped",
+        "tag_format": 1,
+        "tag_readable": true,
+        "trade_flag": 2,
+        "usable_label_width": 15
+      },
+      "status": "READY"
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "roll",
+    "hex": "040c00000000000000000000000009bf",
+    "name": "unreadable tag",
+    "result": {
+      "roll": {
+        "batch": 0,
+        "color": "unknown",
+        "crc_ok": true,
+        "gap_mm": null,
+        "label_length_mm": 0,
+        "label_width_mm": 0,
+        "paper_code": null,
+        "roll_outer_size": 0,
+        "roll_total_length": 0,
+        "style": "continuous",
+        "tag_format": 0,
+        "tag_readable": false,
+        "trade_flag": 0,
+        "usable_label_width": 0
+      },
+      "status": "NO_PAPER"
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "roll",
+    "hex": "000c0123030003a2051215280f0e3c68",
+    "name": "format 2 tag",
+    "result": {
+      "roll": {
+        "batch": 3,
+        "color": "white",
+        "crc_ok": true,
+        "gap_mm": 5,
+        "label_length_mm": 40,
+        "label_width_mm": 14,
+        "paper_code": "0123030003A2051215280F0E",
+        "roll_outer_size": 18,
+        "roll_total_length": 21,
+        "style": "black-mark",
+        "tag_format": 2,
+        "tag_readable": true,
+        "trade_flag": 3,
+        "usable_label_width": 15
+      },
+      "status": "READY"
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "roll",
+    "error": {
+      "code": "reply_crc_mismatch",
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "Roll reply did not pass the CRC check.",
+      "retryable": true
+    },
+    "hex": "000c011203000301121215280f0eed00",
+    "name": "bad CRC",
+    "truncated": false
+  },
+  {
+    "decoder": "roll",
+    "error": {
+      "code": "reply_wrong_length",
+      "details": {
+        "expected_bytes": 16,
+        "expected_is_minimum": false,
+        "received_bytes": 15,
+        "truncated": false
+      },
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "Expected 16 bytes in the roll reply.",
+      "retryable": true
+    },
+    "hex": "000c011203000301121215280f0eed",
+    "name": "short frame",
+    "truncated": false
+  },
+  {
+    "decoder": "battery",
+    "hex": "624174546552792099010d0a",
+    "name": "charging",
+    "result": {
+      "charging": true,
+      "percent": 99,
+      "percent_reliable": false
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "battery",
+    "hex": "424154544552592057000d0a",
+    "name": "idle",
+    "result": {
+      "charging": false,
+      "percent": 57,
+      "percent_reliable": true
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "battery",
+    "error": {
+      "code": "reply_malformed",
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "BATTERY returned an invalid charging flag.",
+      "retryable": false
+    },
+    "hex": "424154544552592057020d0a",
+    "name": "unknown charging flag",
+    "truncated": false
+  },
+  {
+    "decoder": "battery",
+    "error": {
+      "code": "reply_invalid_bcd",
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "BATTERY returned a charge level outside the BCD range.",
+      "retryable": false
+    },
+    "hex": "4241545445525920ab010d0a",
+    "name": "invalid BCD",
+    "truncated": false
+  },
+  {
+    "decoder": "battery",
+    "error": {
+      "code": "reply_wrong_prefix",
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "Expected a reply starting with BATTERY.",
+      "retryable": false
+    },
+    "hex": "434f4e464947202057000d0a",
+    "name": "wrong prefix",
+    "truncated": false
+  },
+  {
+    "decoder": "battery",
+    "error": {
+      "code": "reply_malformed",
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "BATTERY reply did not end with CRLF.",
+      "retryable": true
+    },
+    "hex": "42415454455259205700",
+    "name": "missing CRLF",
+    "truncated": false
+  },
+  {
+    "decoder": "config",
+    "hex": "434f4e4649472000cb00000304020402010d0a",
+    "name": "short valid",
+    "result": {
+      "auto_off_code": 2,
+      "auto_off_minutes": 30,
+      "beep": true,
+      "dpi": 203,
+      "firmware_version": "4.2.4",
+      "hardware_version": "0.0.3"
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "config",
+    "hex": "634f6e4669472000cb00000304020408010d0a0d0a",
+    "name": "extended with unknown timer",
+    "result": {
+      "auto_off_code": 8,
+      "auto_off_minutes": null,
+      "beep": true,
+      "dpi": 203,
+      "firmware_version": "4.2.4",
+      "hardware_version": "0.0.3"
+    },
+    "truncated": false
+  },
+  {
+    "decoder": "config",
+    "error": {
+      "code": "reply_malformed",
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "CONFIG returned an invalid beep flag.",
+      "retryable": false
+    },
+    "hex": "434f4e4649472000cb00000304020402020d0a",
+    "name": "invalid beep",
+    "truncated": false
+  },
+  {
+    "decoder": "config",
+    "error": {
+      "code": "reply_wrong_length",
+      "details": {
+        "expected_bytes": 19,
+        "expected_is_minimum": true,
+        "received_bytes": 11,
+        "truncated": false
+      },
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write.",
+      "job_may_have_printed": false,
+      "message": "Expected at least 19 bytes in the CONFIG reply.",
+      "retryable": true
+    },
+    "hex": "434f4e4649472000cb0d0a",
+    "name": "short payload",
+    "truncated": false
+  }
+]

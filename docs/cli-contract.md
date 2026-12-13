@@ -1,4 +1,4 @@
-# CLI contract, v0.0.2
+# CLI contract, v0.0.3
 
 `nelko-p21 COMMAND [options]` accepts global options before or after the command. Give each option value as a separate argument. `nelko-p21 COMMAND --help` and `nelko-p21 help COMMAND` describe the options. Use `nelko-p21 schema --json --results-only` for machine-readable command, flag, limit, error, and exit metadata.
 
@@ -21,7 +21,7 @@ Human output is the default in a terminal. It writes results to stdout and error
 | `version` | `version` contains the CLI version. |
 | `schema` | Describes the CLI. Select JSON for the complete catalog. |
 | `devices` | Lists name and ID for paired P21 candidates. No scan or connection. |
-| `doctor` | Reports macOS version, Bluetooth transport availability (`bluetooth_framework_available`), and paired P21 count. No connection or permission test. |
+| `doctor` | Reports Bluetooth availability and paired P21 count. On Linux, `macos_version` is `"not applicable"`, and `bluetooth_framework_available` means a kernel adapter is present. No connection or permission test. |
 | `status` | `--yes`, optional `--device` and `--acl-timeout`. Adds decoded `status` and `roll` to device, MTU, readiness, and legacy raw battery fields. An absent or unrecognized legacy battery reply is a warning. A malformed status or roll reply is an error. |
 | `battery` | `--yes`, optional `--device` and `--acl-timeout`. Returns `percent`, `charging`, and `percent_reliable`. The percent is unreliable while charging. |
 | `config` | `--yes`, optional `--device` and `--acl-timeout`. Reads DPI, hardware and firmware versions, the auto-off code and minutes, and the beep state. Optional `--timeout 0\|15\|30\|60` or `--beep on\|off` writes settings and confirms them by reading back. |
@@ -36,16 +36,16 @@ Config dry runs return `commands_hex` in send order: timer if requested, beep if
 
 There are two label inputs. Choose one:
 
-- `--png FILE`: a static PNG, at most 1 MiB, from 1 to 284 pixels wide and 1 to 96 high. The CLI rejects malformed, animated, truncated, and over-limit inputs. It does not resize, crop, rotate via image metadata, or accept an already rotated 96 × 284 raster. ImageIO decodes the image; CoreGraphics composites it over white in 8-bit sRGB. Each pixel becomes black when `2126*R + 7152*G + 722*B < 1280000`; otherwise it becomes white. The original size is centered on a white 284 × 96 canvas, rounding the top and left offsets down. The completed canvas is rotated clockwise once for job encoding.
-- `--text LINE`: repeat 1 to 8 times. Each line must be nonblank, at most 512 UTF-8 bytes, with no control characters or line separators. The helper chooses the largest integer size from 90 to 8 whose CoreText glyph bounds fit. It uses bold Arial, then bold Helvetica, then the bold system font when available. It centers the lines with a six-pixel margin and a gap of `max(4, floor(size/5))` pixels. It rejects text that cannot fit. Font rendering can differ across macOS versions and from Pillow.
+- `--png FILE`: a static PNG, at most 1 MiB, from 1 to 284 pixels wide and 1 to 96 high. The CLI rejects malformed, animated, truncated, and over-limit inputs. It does not resize, crop, rotate via image metadata, or accept an already rotated 96 × 284 raster. On macOS, ImageIO decodes the image and CoreGraphics composites it over white in 8-bit sRGB. Linux composites the decoded image samples over white. Each pixel becomes black when `2126*R + 7152*G + 722*B < 1280000`; otherwise it becomes white. The original size is centered on a white 284 × 96 canvas, rounding the top and left offsets down. The completed canvas is rotated clockwise once for job encoding.
+- `--text LINE`: repeat 1 to 8 times. Each line must be nonblank, at most 512 UTF-8 bytes, with no control characters or line separators. Both cores center lines with a six-pixel margin and reject text that cannot fit. macOS chooses the largest integer size from 90 to 8 whose CoreText glyph bounds fit, using bold Arial, bold Helvetica, or the bold system font. Linux uses a built-in ASCII bitmap font. Use a monochrome PNG for matching output across platforms.
 
 Batch files are UTF-8 NDJSON, at most 1 MiB total and 16 KiB per line, with no blank lines. Use one object with one field per line: `{"text":["First line","Second line"]}` or `{"png":"label.png"}`. Relative PNG paths resolve beside the batch file. The default limit is 50 jobs; `--max-count` accepts 1 through 500. The CLI reads, validates, renders, and encodes the whole batch before connecting. It opens one session, checks readiness before each job, waits for each acknowledgement, and stops on the first failure.
 
 ## Device and time limits
 
-The default candidate must be exactly one device in the macOS paired list whose name starts with `P21` or contains `Nelko`, case-insensitively. A paired candidate need not be powered on or in range. Use `--device` with an exact name, opaque ID, or address to select a paired device. It overrides `NELKO_P21_DEVICE`. Non-P21 targets are refused before opening. IDs are the first eight hex characters of SHA-256 over the lowercase, separator-free address. Addresses are input-only; there is no address display option. Address-shaped output strings are redacted, including unexpected raw response text when it matches the privacy pattern.
+The default candidate must be exactly one device in the system paired list whose name starts with `P21` or contains `Nelko`, case-insensitively. A paired candidate need not be powered on or in range. Use `--device` with an exact name, opaque ID, or address to select a paired device. It overrides `NELKO_P21_DEVICE`. Non-P21 targets are refused before opening. IDs are the first eight hex characters of SHA-256 over the lowercase, separator-free address. Linux also accepts an absolute tty path such as `/dev/rfcomm0`, which bypasses discovery and uses an ID derived from the path. Addresses are input-only; there is no address display option. Address-shaped output strings are redacted, including unexpected raw response text when it matches the privacy pattern.
 
-Time options accept seconds from 0.05 to 60. `--acl-timeout` (default 5) bounds waiting for ACL disconnect and retries on busy opens, in addition to the time taken by the native synchronous open calls. `--ack-timeout` (default 3) sets how long to wait for the first acknowledgement byte. Response collection allows another 0.3 seconds after the first observed bytes to include trailing fragments. `--ready-timeout` (default 15) bounds polling on subsequent jobs in a batch. Each readiness probe waits up to 0.75 seconds for initial bytes, with the same trailing grace, and eligible retries are spaced by 0.25 seconds after a probe. No readiness query is repeated after the current job starts.
+Time options accept seconds from 0.05 to 60. `--acl-timeout` (default 5) sets the busy-open retry window. On macOS it also bounds waiting for ACL disconnect. On Linux it bounds the kernel socket connect wait. Native synchronous opens on macOS and tty opens on Linux can take longer. `--ack-timeout` (default 3) sets how long to wait for the first acknowledgement byte. Response collection allows another 0.3 seconds after the first observed bytes to include trailing fragments. `--ready-timeout` (default 15) bounds polling on subsequent jobs in a batch. Each readiness probe waits up to 0.75 seconds for initial bytes, with the same trailing grace, and eligible retries are spaced by 0.25 seconds after a probe. No readiness query is repeated after the current job starts.
 
 ## JSON and exit status
 
@@ -77,4 +77,4 @@ Real batch success reports `completed_count` and `jobs` with each acknowledgemen
 | 8 | Acknowledgement failure or an uncertain job write | `ack_timeout`, `ack_invalid`, `transport_write_failed` during the job write |
 | 9 | Internal error | `internal` |
 
-Exit 1 is reserved. The executable itself targets macOS 13 or later; unsupported operating systems cannot launch it.
+Exit 1 is reserved. Use the Swift executable on macOS 13 or later and the Rust executable on Linux.

@@ -1,0 +1,603 @@
+{
+  "batch_input": {
+    "default_max_jobs": 50,
+    "exactly_one_key": [
+      "png",
+      "text"
+    ],
+    "format": "ndjson",
+    "max_bytes": 1048576,
+    "max_bytes_per_line": 16384,
+    "max_configurable_jobs": 500,
+    "png_type": "path",
+    "text_type": "array of strings"
+  },
+  "commands": [
+    {
+      "description": "Show the CLI version.",
+      "flags": [],
+      "name": "version",
+      "operation": "p21.version"
+    },
+    {
+      "description": "Describe commands, flags, and errors as data.",
+      "flags": [],
+      "name": "schema",
+      "operation": "p21.schema"
+    },
+    {
+      "description": "List matching paired P21 devices without connecting.",
+      "flags": [],
+      "name": "devices",
+      "operation": "p21.devices"
+    },
+    {
+      "description": "Read decoded printer and roll status, plus legacy battery bytes.",
+      "flags": [
+        {
+          "description": "Authorize opening Bluetooth for this invocation.",
+          "names": [
+            "--yes"
+          ],
+          "repeatable": false,
+          "value": null
+        },
+        {
+          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "names": [
+            "--device"
+          ],
+          "repeatable": false,
+          "value": "NAME_OR_ID_OR_ADDRESS"
+        },
+        {
+          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "names": [
+            "--acl-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        }
+      ],
+      "name": "status",
+      "operation": "p21.status",
+      "result_fields": {
+        "battery": "Legacy raw battery data. Use battery for the decoded percentage.",
+        "device": "Paired device name and opaque ID.",
+        "mtu": "RFCOMM MTU in bytes.",
+        "readiness_hex": "Status byte in hex.",
+        "readiness_truncated": "Legacy truncation flag; false on a valid status reply.",
+        "ready": "True when the status byte is zero.",
+        "roll": {
+          "batch": "Roll batch number.",
+          "color": "Paper color or unknown.",
+          "crc_ok": "True when the CRC is valid.",
+          "gap_mm": "Gap in mm or null when unavailable.",
+          "label_length_mm": "Label length in mm.",
+          "label_width_mm": "Label width in mm.",
+          "paper_code": "Uppercase tag hex or null.",
+          "roll_outer_size": "Raw roll outer size; unit unknown.",
+          "roll_total_length": "Raw roll length; unit unknown.",
+          "style": "continuous, gapped, black-mark, or unknown.",
+          "tag_format": "Tag format version.",
+          "tag_readable": "Whether the tag contains data.",
+          "trade_flag": "Raw trade flag.",
+          "usable_label_width": "Raw usable width."
+        },
+        "status": {
+          "name": "Status name or unknown.",
+          "raw": "Raw status byte as an integer."
+        }
+      }
+    },
+    {
+      "description": "Read the battery percentage and charging state.",
+      "flags": [
+        {
+          "description": "Authorize opening Bluetooth for this invocation.",
+          "names": [
+            "--yes"
+          ],
+          "repeatable": false,
+          "value": null
+        },
+        {
+          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "names": [
+            "--device"
+          ],
+          "repeatable": false,
+          "value": "NAME_OR_ID_OR_ADDRESS"
+        },
+        {
+          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "names": [
+            "--acl-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        }
+      ],
+      "name": "battery",
+      "operation": "p21.battery",
+      "result_fields": {
+        "charging": "Whether the printer is charging.",
+        "percent": "Reported charge percentage, 0 to 99.",
+        "percent_reliable": "False while charging, when the printer reports 99 regardless of charge."
+      }
+    },
+    {
+      "description": "Read printer configuration or write settings and verify them by reading back.",
+      "flags": [
+        {
+          "description": "Authorize opening Bluetooth for this invocation.",
+          "names": [
+            "--yes"
+          ],
+          "repeatable": false,
+          "value": null
+        },
+        {
+          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "names": [
+            "--device"
+          ],
+          "repeatable": false,
+          "value": "NAME_OR_ID_OR_ADDRESS"
+        },
+        {
+          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "names": [
+            "--acl-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        },
+        {
+          "description": "Set the auto-off timer in minutes, or 0 for never.",
+          "names": [
+            "--timeout"
+          ],
+          "repeatable": false,
+          "value": "0|15|30|60"
+        },
+        {
+          "description": "Turn the printer beep on or off.",
+          "names": [
+            "--beep"
+          ],
+          "repeatable": false,
+          "value": "on|off"
+        }
+      ],
+      "name": "config",
+      "operation": "p21.config",
+      "result_fields": {
+        "auto_off_code": "Raw auto-off timer code.",
+        "auto_off_minutes": "Minutes before auto-off, 0 for never, or null for an unknown code.",
+        "beep": "Whether the beep is enabled.",
+        "dpi": "Print resolution in dots per inch.",
+        "firmware_version": "Dotted firmware version.",
+        "hardware_version": "Dotted hardware version."
+      }
+    },
+    {
+      "description": "Render an offline monochrome landscape PNG.",
+      "flags": [
+        {
+          "description": "Use a static PNG as the label input.",
+          "names": [
+            "--png"
+          ],
+          "repeatable": false,
+          "value": "FILE"
+        },
+        {
+          "description": "Add a centered bold text line. Repeat up to 8 times.",
+          "names": [
+            "--text"
+          ],
+          "repeatable": true,
+          "value": "LINE"
+        },
+        {
+          "description": "Write to a new file at this path.",
+          "names": [
+            "--out"
+          ],
+          "repeatable": false,
+          "value": "FILE"
+        }
+      ],
+      "name": "preview",
+      "operation": "p21.preview"
+    },
+    {
+      "description": "Write an offline P21 job file.",
+      "flags": [
+        {
+          "description": "Use a static PNG as the label input.",
+          "names": [
+            "--png"
+          ],
+          "repeatable": false,
+          "value": "FILE"
+        },
+        {
+          "description": "Add a centered bold text line. Repeat up to 8 times.",
+          "names": [
+            "--text"
+          ],
+          "repeatable": true,
+          "value": "LINE"
+        },
+        {
+          "description": "Write to a new file at this path.",
+          "names": [
+            "--out"
+          ],
+          "repeatable": false,
+          "value": "FILE"
+        }
+      ],
+      "name": "encode",
+      "operation": "p21.encode"
+    },
+    {
+      "description": "Submit one job and wait for acknowledgement.",
+      "flags": [
+        {
+          "description": "Use a static PNG as the label input.",
+          "names": [
+            "--png"
+          ],
+          "repeatable": false,
+          "value": "FILE"
+        },
+        {
+          "description": "Add a centered bold text line. Repeat up to 8 times.",
+          "names": [
+            "--text"
+          ],
+          "repeatable": true,
+          "value": "LINE"
+        },
+        {
+          "description": "Authorize opening Bluetooth for this invocation.",
+          "names": [
+            "--yes"
+          ],
+          "repeatable": false,
+          "value": null
+        },
+        {
+          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "names": [
+            "--device"
+          ],
+          "repeatable": false,
+          "value": "NAME_OR_ID_OR_ADDRESS"
+        },
+        {
+          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "names": [
+            "--acl-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        },
+        {
+          "description": "Wait for the first acknowledgement byte (0.05 to 60 s). Default: 3.",
+          "names": [
+            "--ack-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        }
+      ],
+      "name": "print",
+      "operation": "p21.print"
+    },
+    {
+      "description": "Submit jobs from a local NDJSON file in one session.",
+      "flags": [
+        {
+          "description": "Read label requests from this NDJSON file.",
+          "names": [
+            "--file"
+          ],
+          "repeatable": false,
+          "value": "FILE"
+        },
+        {
+          "description": "Maximum batch size (1 to 500). Default: 50.",
+          "names": [
+            "--max-count"
+          ],
+          "repeatable": false,
+          "value": "COUNT"
+        },
+        {
+          "description": "Authorize opening Bluetooth for this invocation.",
+          "names": [
+            "--yes"
+          ],
+          "repeatable": false,
+          "value": null
+        },
+        {
+          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "names": [
+            "--device"
+          ],
+          "repeatable": false,
+          "value": "NAME_OR_ID_OR_ADDRESS"
+        },
+        {
+          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "names": [
+            "--acl-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        },
+        {
+          "description": "Readiness polling budget for subsequent batch jobs (0.05 to 60 s). Default: 15.",
+          "names": [
+            "--ready-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        },
+        {
+          "description": "Wait for the first acknowledgement byte (0.05 to 60 s). Default: 3.",
+          "names": [
+            "--ack-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        }
+      ],
+      "name": "print-batch",
+      "operation": "p21.print-batch"
+    },
+    {
+      "description": "Check the OS, Bluetooth transport availability, and paired P21 count without connecting.",
+      "flags": [],
+      "name": "doctor",
+      "operation": "p21.doctor"
+    }
+  ],
+  "device_environment_variable": "NELKO_P21_DEVICE",
+  "errors": [
+    {
+      "code": "invalid_request",
+      "exit_code": 2,
+      "hint": "Run the command with --help and check the input."
+    },
+    {
+      "code": "unsupported_target",
+      "exit_code": 3,
+      "hint": "Use a supported platform and select a paired device named P21 or Nelko."
+    },
+    {
+      "code": "device_not_found",
+      "exit_code": 6,
+      "hint": "Pair the P21 in your system Bluetooth settings and check --device."
+    },
+    {
+      "code": "device_ambiguous",
+      "exit_code": 6,
+      "hint": "Run devices and use --device with one opaque id."
+    },
+    {
+      "code": "confirmation_required",
+      "exit_code": 4,
+      "hint": "Review the request with --dry-run, then pass --yes to run it."
+    },
+    {
+      "code": "output_conflict",
+      "exit_code": 5,
+      "hint": "Choose a new output file in a writable directory."
+    },
+    {
+      "code": "render_failed",
+      "exit_code": 5,
+      "hint": "Use fewer or shorter lines, or supply a PNG that fits."
+    },
+    {
+      "code": "encode_failed",
+      "exit_code": 5,
+      "hint": "Check the output directory and available disk space, then try encode offline."
+    },
+    {
+      "code": "png_invalid",
+      "exit_code": 2,
+      "hint": "Use a readable, static PNG up to 284 by 96 pixels and 1 MiB."
+    },
+    {
+      "code": "transport_busy",
+      "exit_code": 6,
+      "hint": "Wait for the Bluetooth transport to become available, then check the printer before trying again."
+    },
+    {
+      "code": "transport_open_failed",
+      "exit_code": 6,
+      "hint": "Check power, pairing, Bluetooth permission, and range."
+    },
+    {
+      "ambiguous_exit_code": 8,
+      "code": "transport_write_failed",
+      "exit_code": 6,
+      "hint": "Check the printer and link. Inspect for possible output before resubmitting."
+    },
+    {
+      "code": "not_ready",
+      "exit_code": 7,
+      "hint": "Check the printer and supplies, then run status --yes."
+    },
+    {
+      "code": "readiness_timeout",
+      "exit_code": 7,
+      "hint": "Check power and range, let the printer finish, then run status --yes."
+    },
+    {
+      "code": "ack_timeout",
+      "exit_code": 8,
+      "hint": "Inspect the printer for possible output before resubmitting."
+    },
+    {
+      "code": "ack_invalid",
+      "exit_code": 8,
+      "hint": "Inspect the printer for possible output before resubmitting."
+    },
+    {
+      "code": "reply_malformed",
+      "exit_code": 6,
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write."
+    },
+    {
+      "code": "reply_wrong_prefix",
+      "exit_code": 6,
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write."
+    },
+    {
+      "code": "reply_wrong_length",
+      "exit_code": 6,
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write."
+    },
+    {
+      "code": "reply_crc_mismatch",
+      "exit_code": 6,
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write."
+    },
+    {
+      "code": "reply_invalid_bcd",
+      "exit_code": 6,
+      "hint": "Check the printer model and link. For a settings update, read config before attempting another write."
+    },
+    {
+      "code": "config_verification_failed",
+      "exit_code": 6,
+      "hint": "Read config --yes to check the current settings before attempting another write."
+    },
+    {
+      "code": "internal",
+      "exit_code": 9,
+      "hint": "Report the command and sanitized error to the project."
+    }
+  ],
+  "exit_codes": [
+    {
+      "code": 0,
+      "description": "Success"
+    },
+    {
+      "code": 2,
+      "description": "Invalid invocation or input"
+    },
+    {
+      "code": 3,
+      "description": "Unsupported platform or device"
+    },
+    {
+      "code": 4,
+      "description": "Confirmation or policy refusal"
+    },
+    {
+      "code": 5,
+      "description": "Local rendering, encoding, or output failure"
+    },
+    {
+      "code": 6,
+      "description": "Transport, session, or query protocol failure before any current job write"
+    },
+    {
+      "code": 7,
+      "description": "Readiness gate failed before the current job write"
+    },
+    {
+      "code": 8,
+      "description": "Acknowledgement failure or an uncertain job write"
+    },
+    {
+      "code": 9,
+      "description": "Internal error"
+    }
+  ],
+  "global_flags": [
+    {
+      "description": "Emit one JSON document to stdout. Default when stdout is not a TTY.",
+      "names": [
+        "--json",
+        "-j"
+      ],
+      "repeatable": false,
+      "value": null
+    },
+    {
+      "description": "Emit stable TSV without color.",
+      "names": [
+        "--plain",
+        "-p"
+      ],
+      "repeatable": false,
+      "value": null
+    },
+    {
+      "description": "Describe the action without opening Bluetooth or writing output files.",
+      "names": [
+        "--dry-run",
+        "-n"
+      ],
+      "repeatable": false,
+      "value": null
+    },
+    {
+      "description": "Emit only the result object on JSON success.",
+      "names": [
+        "--results-only"
+      ],
+      "repeatable": false,
+      "value": null
+    },
+    {
+      "description": "Never prompt. This CLI always requires explicit --yes to connect.",
+      "names": [
+        "--no-input"
+      ],
+      "repeatable": false,
+      "value": null
+    },
+    {
+      "description": "Control color in human mode. Default: auto.",
+      "names": [
+        "--color"
+      ],
+      "repeatable": false,
+      "value": "auto|always|never"
+    },
+    {
+      "description": "Show help.",
+      "names": [
+        "--help",
+        "-h"
+      ],
+      "repeatable": false,
+      "value": null
+    }
+  ],
+  "help_command": "help [COMMAND]",
+  "label_input": {
+    "exactly_one": [
+      "--png",
+      "--text"
+    ],
+    "png_max_bytes": 1048576,
+    "png_max_height": 96,
+    "png_max_width": 284,
+    "text_max_lines": 8,
+    "text_max_utf8_bytes_per_line": 512
+  },
+  "version": "0.0.3"
+}

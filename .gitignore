@@ -4,3 +4,5 @@ artifacts/*.png
 
 .build/
 .swiftpm/
+
+/linux/target/

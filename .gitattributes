@@ -1,0 +1,3 @@
+contract/fixtures/*.bits binary
+contract/fixtures/*.p21 binary
+contract/fixtures/*.png binary
