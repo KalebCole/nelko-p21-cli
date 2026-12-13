@@ -1,7 +1,7 @@
 import Foundation
 
 enum Command: String, CaseIterable {
-    case version, schema, devices, status, preview, encode, print, printBatch = "print-batch", doctor
+    case version, schema, devices, status, battery, config, preview, encode, print, printBatch = "print-batch", doctor
 
     var operation: String { "p21." + rawValue }
 
@@ -10,7 +10,9 @@ enum Command: String, CaseIterable {
         case .version: return "Show the CLI version."
         case .schema: return "Describe commands, flags, and errors as data."
         case .devices: return "List matching paired P21 devices without connecting."
-        case .status: return "Read readiness and battery bytes over Bluetooth."
+        case .status: return "Read decoded printer and roll status, plus legacy battery bytes."
+        case .battery: return "Read the battery percentage and charging state."
+        case .config: return "Read printer configuration or write settings and verify them by reading back."
         case .preview: return "Render an offline monochrome landscape PNG."
         case .encode: return "Write an offline P21 job file."
         case .print: return "Submit one job and wait for acknowledgement."
@@ -23,16 +25,60 @@ enum Command: String, CaseIterable {
         switch self {
         case .version, .schema, .devices, .doctor: return []
         case .preview, .encode: return [.png, .text, .out]
-        case .status: return [.yes, .device, .aclTimeout]
+        case .status, .battery: return [.yes, .device, .aclTimeout]
+        case .config: return [.yes, .device, .aclTimeout, .timeout, .beep]
         case .print: return [.png, .text, .yes, .device, .aclTimeout, .ackTimeout]
         case .printBatch: return [.file, .maxCount, .yes, .device, .aclTimeout, .readyTimeout, .ackTimeout]
+        }
+    }
+
+    var resultFields: [String: JSONValue]? {
+        switch self {
+        case .status:
+            return [
+                "device": .string("Paired device name and opaque ID."), "mtu": .string("RFCOMM MTU in bytes."),
+                "ready": .string("True when the status byte is zero."), "readiness_hex": .string("Status byte in hex."),
+                "readiness_truncated": .string("Legacy truncation flag; false on a valid status reply."),
+                "battery": .string("Legacy raw battery data. Use battery for the decoded percentage."),
+                "status": .object([
+                    "name": .string("Status name or unknown."), "raw": .string("Raw status byte as an integer.")
+                ]),
+                "roll": .object([
+                    "paper_code": .string("Uppercase tag hex or null."), "tag_readable": .string("Whether the tag contains data."),
+                    "tag_format": .string("Tag format version."), "trade_flag": .string("Raw trade flag."),
+                    "color": .string("Paper color or unknown."), "batch": .string("Roll batch number."),
+                    "style": .string("continuous, gapped, black-mark, or unknown."),
+                    "gap_mm": .string("Gap in mm or null when unavailable."),
+                    "roll_outer_size": .string("Raw roll outer size; unit unknown."),
+                    "roll_total_length": .string("Raw roll length; unit unknown."),
+                    "label_width_mm": .string("Label width in mm."), "label_length_mm": .string("Label length in mm."),
+                    "usable_label_width": .string("Raw usable width."), "crc_ok": .string("True when the CRC is valid.")
+                ])
+            ]
+        case .battery:
+            return [
+                "percent": .string("Reported charge percentage, 0 to 99."),
+                "charging": .string("Whether the printer is charging."),
+                "percent_reliable": .string("False while charging, when the printer reports 99 regardless of charge.")
+            ]
+        case .config:
+            return [
+                "dpi": .string("Print resolution in dots per inch."),
+                "hardware_version": .string("Dotted hardware version."),
+                "firmware_version": .string("Dotted firmware version."),
+                "auto_off_minutes": .string("Minutes before auto-off, 0 for never, or null for an unknown code."),
+                "auto_off_code": .string("Raw auto-off timer code."),
+                "beep": .string("Whether the beep is enabled.")
+            ]
+        default:
+            return nil
         }
     }
 }
 
 enum Flag: String, CaseIterable {
     case json, plain, dryRun = "dry-run", resultsOnly = "results-only", noInput = "no-input", color, help
-    case device, yes, png, text, out, file, maxCount = "max-count"
+    case device, yes, png, text, out, file, maxCount = "max-count", timeout, beep
     case ackTimeout = "ack-timeout", readyTimeout = "ready-timeout", aclTimeout = "acl-timeout"
 
     static let global: [Flag] = [.json, .plain, .dryRun, .resultsOnly, .noInput, .color, .help]
@@ -56,6 +102,8 @@ enum Flag: String, CaseIterable {
         case .ackTimeout, .readyTimeout, .aclTimeout: return "SECONDS"
         case .color: return "auto|always|never"
         case .maxCount: return "COUNT"
+        case .timeout: return "0|15|30|60"
+        case .beep: return "on|off"
         default: return nil
         }
     }
@@ -79,6 +127,8 @@ enum Flag: String, CaseIterable {
         case .ackTimeout: return "Wait for the first acknowledgement byte (0.05 to 60 s). Default: 3."
         case .readyTimeout: return "Readiness polling budget for subsequent batch jobs (0.05 to 60 s). Default: 15."
         case .aclTimeout: return "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5."
+        case .timeout: return "Set the auto-off timer in minutes, or 0 for never."
+        case .beep: return "Turn the printer beep on or off."
         }
     }
 
@@ -94,6 +144,7 @@ struct OperationResult {
     let fields: [String: JSONValue]
     let human: String
     var warnings: [String] = []
+    var plainExpandedFields: [String] = []
 }
 
 struct ConnectionOptions {
@@ -105,13 +156,15 @@ struct ConnectionOptions {
 enum OperationRequest {
     case version, schema, devices, doctor
     case status(ConnectionOptions)
+    case battery(ConnectionOptions)
+    case config(P21Settings, ConnectionOptions)
     case preview(LabelRequest, URL), encode(LabelRequest, URL)
     case print(LabelRequest, ConnectionOptions)
     case batch(URL, maximum: Int, ConnectionOptions)
 }
 
 public struct OperationCatalog {
-    static let version = "0.0.1"
+    static let version = "0.0.2"
     private let transport: any Transport
     private let clock: ProtocolClock
 
@@ -158,15 +211,41 @@ public struct OperationCatalog {
             return OperationResult(fields: job.fields.merging(["output": .string(output.path)]) { _, new in new },
                                    human: "\(dryRun ? "Would write" : "Wrote") \(job.data.count) job bytes to \(output.path). SHA-256: \(job.sha256)")
         case .status(let options):
-            if dryRun { return plan("query_readiness_and_battery", human: "Would query readiness and battery over Bluetooth.") }
+            if dryRun { return plan("query_readiness_and_battery", human: "Would query status, roll, and battery over Bluetooth.") }
             let (target, proto, session) = try connect(options)
             defer { session.close() }
             let mtu = session.mtu
             let status = try proto.status(session)
-            let ready = status.fields["ready"] == .bool(true)
             return OperationResult(fields: status.fields.merging(["device": .object(target.fields), "mtu": .integer(mtu)]) { _, new in new },
-                                   human: "\(target.name) (\(target.id)): \(ready ? "ready" : "not ready"). \(status.batterySummary)",
-                                   warnings: status.warnings)
+                                   human: "\(target.name) (\(target.id)): \(status.summary)",
+                                   warnings: status.warnings, plainExpandedFields: ["status", "roll"])
+        case .battery(let options):
+            if dryRun { return plan("query_battery", human: "Would query battery over Bluetooth.") }
+            let (_, proto, session) = try connect(options)
+            defer { session.close() }
+            let battery = try proto.battery(session)
+            let condition = battery.charging ? "charging; percentage is unreliable" : "not charging"
+            return OperationResult(fields: battery.fields, human: "Battery: \(battery.percent)% (\(condition)).")
+        case .config(let settings, let options):
+            if dryRun {
+                let writes = settings.writes
+                let commands = (writes + [P21Protocol.configQuery]).map(\.hex)
+                return OperationResult(fields: [
+                    "action": .string(writes.isEmpty ? "query_config" : "update_config"),
+                    "state": .string("planned"), "commands_hex": .array(commands.map(JSONValue.string))
+                ], human: "Would send these commands over Bluetooth (hex):\n" + commands.joined(separator: "\n"))
+            }
+            let (_, proto, session) = try connect(options)
+            defer { session.close() }
+            let config = try proto.config(settings, session: session)
+            let autoOff = config.autoOffMinutes.map { $0 == 0 ? "never" : "\($0) minutes" } ?? "unknown"
+            return OperationResult(fields: config.fields, human: """
+                Resolution: \(config.dpi) dpi
+                Hardware: \(config.hardwareVersion)
+                Firmware: \(config.firmwareVersion)
+                Auto-off: \(autoOff) (code \(config.autoOffCode))
+                Beep: \(config.beep ? "on" : "off")
+                """)
         case .print(let label, let options):
             let job = try PreparedJob(label)
             if dryRun {
@@ -300,10 +379,12 @@ public struct OperationCatalog {
         [
             "version": .string(version),
             "commands": .array(Command.allCases.map { command in
-                .object([
+                var fields: [String: JSONValue] = [
                     "name": .string(command.rawValue), "operation": .string(command.operation),
                     "description": .string(command.summary), "flags": .array(command.flags.map(\.schema))
-                ])
+                ]
+                if let resultFields = command.resultFields { fields["result_fields"] = .object(resultFields) }
+                return .object(fields)
             }),
             "global_flags": .array(Flag.global.map(\.schema)),
             "help_command": .string("help [COMMAND]"),

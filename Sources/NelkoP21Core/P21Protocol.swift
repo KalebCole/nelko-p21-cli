@@ -120,8 +120,12 @@ enum Discovery {
 }
 
 struct P21Protocol {
+    // Keep the readiness framing verified for the print path.
     static let readiness = Data([0x1b, 0x21, 0x3f, 0x0d, 0x0a])
+    static let statusQuery = Data([0x1b, 0x21, 0x3f])
+    static let rollQuery = Data([0x1b, 0x21, 0x6f])
     static let battery = Data("BATTERY?\r\n".utf8)
+    static let configQuery = Data("CONFIG?\r\n".utf8)
     static let responseByteLimit = 256
 
     let transport: any Transport
@@ -162,18 +166,20 @@ struct P21Protocol {
         throw OperationFailure(.internalError, "Open loop exited unexpectedly.")
     }
 
-    func status(_ session: any Session) throws -> (fields: [String: JSONValue], warnings: [String], batterySummary: String) {
-        let ready = try query(Self.readiness, session: session, deadline: clock.now() + ProtocolTiming.responseTimeout)
-        let battery = try query(Self.battery, session: session, deadline: clock.now() + ProtocolTiming.responseTimeout)
+    func status(_ session: any Session) throws -> (fields: [String: JSONValue], warnings: [String], summary: String) {
+        let ready = try query(Self.statusQuery, session: session)
+        let status = try P21Reply.status(ready)
+        let roll = try P21Reply.roll(query(Self.rollQuery, session: session))
+        // Keep this optional diagnostic last so a slow battery reply cannot interfere with the roll reply.
+        let battery = try query(Self.battery, session: session)
         var warnings: [String] = []
-        if !isReady(ready) { warnings.append("Readiness did not return exactly one zero byte.") }
+        if status.status != .ready { warnings.append("Printer status is \(status.status.name).") }
+        if status.status != roll.status { warnings.append("Printer status changed between the status and roll queries.") }
         if battery.bytes.isEmpty { warnings.append("The battery query returned no bytes.") }
         let payload = battery.bytes
-        let prefix = Data("BATTERY ".utf8)
-        let parsed = !battery.truncated && payload.count == 12 && payload.starts(with: prefix) &&
-            payload.suffix(2) == Data([0x0d, 0x0a])
-        let value = parsed ? Int(payload[payload.startIndex + 8]) : nil
-        let second = parsed ? Int(payload[payload.startIndex + 9]) : nil
+        let legacyBattery = try? P21Reply.batteryBytes(battery)
+        let value = legacyBattery.map { Int($0[0]) }
+        let second = legacyBattery.map { Int($0[1]) }
         let summary: String
         if let value, let second {
             summary = "Battery reply: \(payload.hex) (\(value), \(second); units undecoded)."
@@ -183,9 +189,13 @@ struct P21Protocol {
             warnings.append("The battery reply did not match the observed framing.")
             summary = "Unparsed battery reply: \(Privacy.redact(payload.hex))\(battery.truncated ? " (truncated)" : "")."
         }
+        let rollSummary = roll.paperCode == nil ? "No readable roll tag." :
+            "Roll: \(roll.colorName), \(roll.styleName), \(roll.labelWidthMM) x \(roll.labelLengthMM) mm."
         return ([
-            "ready": .bool(isReady(ready)), "readiness_hex": .string(ready.bytes.hex),
+            "ready": .bool(status.status == .ready), "readiness_hex": .string(ready.bytes.hex),
             "readiness_truncated": .bool(ready.truncated),
+            "status": .object(["name": .string(status.status.name), "raw": .integer(Int(status.raw))]),
+            "roll": .object(roll.fields),
             "battery": .object([
                 "reply_hex": .string(payload.hex), "reply_bytes": .integer(payload.count),
                 "reply_truncated": .bool(battery.truncated),
@@ -193,7 +203,34 @@ struct P21Protocol {
                 "second_byte": second.map(JSONValue.integer) ?? .null,
                 "units": .string("undecoded")
             ])
-        ], warnings, summary)
+        ], warnings, "\(status.status.name) (0x\(ready.bytes.hex)).\n\(rollSummary)\n\(summary)")
+    }
+
+    func battery(_ session: any Session) throws -> P21Battery {
+        try P21Reply.battery(query(Self.battery, session: session))
+    }
+
+    func config(_ settings: P21Settings, session: any Session) throws -> P21Config {
+        let commands = settings.writes
+        do {
+            for command in commands { try write(command, session: session, isJob: false) }
+            let result = try P21Reply.config(query(Self.configQuery, session: session))
+            if let timer = settings.timer, result.autoOffCode != timer.rawValue {
+                throw OperationFailure(.configVerificationFailed, "CONFIG read-back did not confirm the auto-off timer.",
+                                       details: ["config": .object(result.fields)])
+            }
+            if let beep = settings.beep, result.beep != beep {
+                throw OperationFailure(.configVerificationFailed, "CONFIG read-back did not confirm the beep setting.",
+                                       details: ["config": .object(result.fields)])
+            }
+            return result
+        } catch var failure as OperationFailure {
+            if !commands.isEmpty {
+                failure.retryable = false
+                failure.details["settings_may_have_changed"] = .bool(true)
+            }
+            throw failure
+        }
     }
 
     func submit(_ job: PreparedJob, session: any Session, poll: Bool) throws -> [String: JSONValue] {
@@ -231,9 +268,9 @@ struct P21Protocol {
 
     private func isReady(_ reply: Response) -> Bool { !reply.truncated && reply.bytes == Data([0]) }
 
-    private func query(_ request: Data, session: any Session, deadline: TimeInterval) throws -> Response {
+    private func query(_ request: Data, session: any Session, deadline: TimeInterval? = nil) throws -> Response {
         try write(request, session: session, isJob: false)
-        return response(session, deadline: deadline)
+        return response(session, deadline: deadline ?? (clock.now() + ProtocolTiming.responseTimeout))
     }
 
     private func response(_ session: any Session, deadline: TimeInterval) -> Response {

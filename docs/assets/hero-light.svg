@@ -20,7 +20,7 @@
 <text x="64" y="212" class="s" font-size="22" fill="#1d1f21">A JSON-first command line for the</text>
 <text x="64" y="240" class="s" font-size="22" fill="#1d1f21">Nelko P21 thermal label printer.</text>
 <circle cx="69" cy="274" r="9" fill="#0f9d6e" opacity="0.35" filter="url(#glow)"/><circle cx="69" cy="274" r="4.5" fill="#0f9d6e"/>
-<text x="84" y="279" class="m" font-size="14" fill="#2c2e30">v0.0.1</text><text x="152" y="279" class="s" font-size="14.5" fill="#6a655b">macOS 13 or later</text>
+<text x="84" y="279" class="m" font-size="14" fill="#2c2e30">v0.0.2</text><text x="152" y="279" class="s" font-size="14.5" fill="#6a655b">macOS 13 or later</text>
 <g filter="url(#panelShadow)"><rect x="560" y="32" width="592" height="376" rx="14" fill="#1b1d20"/></g>
 <rect x="560.5" y="32.5" width="591" height="375" rx="13.5" fill="none" stroke="#101113"/>
 <line x1="561" y1="68.5" x2="1151" y2="68.5" stroke="#101113" stroke-opacity="0.9"/>

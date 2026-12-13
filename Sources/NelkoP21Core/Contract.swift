@@ -61,7 +61,7 @@ public enum ExitClass: Int, CaseIterable {
         case .unsupported: return "Unsupported platform or device"
         case .policy: return "Confirmation or policy refusal"
         case .output: return "Local rendering, encoding, or output failure"
-        case .transport: return "Transport or session failure before the current job write"
+        case .transport: return "Transport, session, or query protocol failure before any current job write"
         case .readiness: return "Readiness gate failed before the current job write"
         case .ambiguous: return "Acknowledgement failure or an uncertain job write"
         case .internalError: return "Internal error"
@@ -77,6 +77,9 @@ public enum ErrorCode: String, CaseIterable {
     case transportBusy = "transport_busy", transportOpenFailed = "transport_open_failed"
     case transportWriteFailed = "transport_write_failed", notReady = "not_ready"
     case readinessTimeout = "readiness_timeout", ackTimeout = "ack_timeout", ackInvalid = "ack_invalid"
+    case replyMalformed = "reply_malformed", replyWrongPrefix = "reply_wrong_prefix", replyWrongLength = "reply_wrong_length"
+    case replyCRCMismatch = "reply_crc_mismatch", replyInvalidBCD = "reply_invalid_bcd"
+    case configVerificationFailed = "config_verification_failed"
     case internalError = "internal"
 
     public var exitClass: ExitClass {
@@ -85,7 +88,9 @@ public enum ErrorCode: String, CaseIterable {
         case .unsupportedTarget: return .unsupported
         case .confirmationRequired: return .policy
         case .outputConflict, .renderFailed, .encodeFailed: return .output
-        case .deviceNotFound, .deviceAmbiguous, .transportBusy, .transportOpenFailed, .transportWriteFailed:
+        case .deviceNotFound, .deviceAmbiguous, .transportBusy, .transportOpenFailed, .transportWriteFailed,
+             .replyMalformed, .replyWrongPrefix, .replyWrongLength, .replyCRCMismatch, .replyInvalidBCD,
+             .configVerificationFailed:
             return .transport
         case .notReady, .readinessTimeout: return .readiness
         case .ackTimeout, .ackInvalid: return .ambiguous
@@ -110,6 +115,9 @@ public enum ErrorCode: String, CaseIterable {
         case .notReady: return "Check the printer and supplies, then run status --yes."
         case .readinessTimeout: return "Check power and range, let the printer finish, then run status --yes."
         case .ackTimeout, .ackInvalid: return "Inspect the printer for possible output before resubmitting."
+        case .replyMalformed, .replyWrongPrefix, .replyWrongLength, .replyCRCMismatch, .replyInvalidBCD:
+            return "Check the printer model and link. For a settings update, read config before attempting another write."
+        case .configVerificationFailed: return "Read config --yes to check the current settings before attempting another write."
         case .internalError: return "Report the command and sanitized error to the project."
         }
     }

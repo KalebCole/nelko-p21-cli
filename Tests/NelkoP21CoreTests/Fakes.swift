@@ -8,6 +8,14 @@ let fakeAddress = fakeHexParts.joined(separator: ":")
 let defaultDevice = Device(name: "P21 Test", address: fakeAddress)!
 let knownAck = Data([0, 12, 1, 18, 3, 0, 3, 1, 18, 18, 21, 40, 15, 14, 237, 3])
 
+func textReply(_ prefix: String, _ payload: [UInt8], terminator: [UInt8] = [13, 10]) -> Response {
+    Response(Data(prefix.utf8) + Data(payload + terminator))
+}
+
+func configBytes(timer: UInt8 = 2, beep: UInt8 = 1) -> [UInt8] {
+    [0, 203, 0, 0, 3, 4, 2, 4, timer, beep]
+}
+
 final class TestClock {
     var now: TimeInterval = 10
     var pauses: [TimeInterval] = []
@@ -21,6 +29,7 @@ final class FakeSession: Session {
     var writes: [Data] = []
     var replies: [Response] = []
     var deadlines: [ResponseWindow] = []
+    var writesBeforeReads: [Int] = []
     var closeCount = 0
     var failWriteNumber: Int?
     var afterWrite: ((Int) -> Void)?
@@ -36,6 +45,7 @@ final class FakeSession: Session {
 
     func readResponse(deadline: ResponseWindow) -> Response {
         deadlines.append(deadline)
+        writesBeforeReads.append(writes.count)
         let reply = replies.isEmpty ? Response(Data()) : replies.removeFirst()
         clock.now = reply.bytes.isEmpty ? deadline.deadline : clock.now + deadline.trailingGrace
         return reply

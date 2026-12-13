@@ -24,6 +24,8 @@ private struct Invocation {
         case .devices: return .devices
         case .doctor: return .doctor
         case .status: return .status(try connection(environment))
+        case .battery: return .battery(try connection(environment))
+        case .config: return .config(try settings(), try connection(environment))
         case .preview: return .preview(try label(), try file(.out))
         case .encode: return .encode(try label(), try file(.out))
         case .print: return .print(try label(), try connection(environment))
@@ -39,6 +41,23 @@ private struct Invocation {
             }
             return .batch(try file(.file), maximum: count, try connection(environment))
         }
+    }
+
+    private func settings() throws -> P21Settings {
+        var settings = P21Settings()
+        if let value = value(.timeout) {
+            guard let timer = AutoOffTimer.allCases.first(where: { String($0.minutes) == value }) else {
+                throw OperationFailure(.invalidRequest, "--timeout must be 0, 15, 30, or 60 minutes.")
+            }
+            settings.timer = timer
+        }
+        if let value = value(.beep) {
+            guard value == "on" || value == "off" else {
+                throw OperationFailure(.invalidRequest, "--beep must be on or off.")
+            }
+            settings.beep = value == "on"
+        }
+        return settings
     }
 
     private func connection(_ environment: [String: String]) throws -> ConnectionOptions {
@@ -195,8 +214,15 @@ public struct CommandLineAdapter {
             ])
             output = json(value)
         case .plain:
-            output = result.fields.keys.sorted().map { key in
-                let field = result.fields[key]!
+            var fields = result.fields
+            for key in result.plainExpandedFields {
+                if case .object(let children) = fields[key] {
+                    fields.removeValue(forKey: key)
+                    for (name, value) in children { fields["\(key).\(name)"] = value }
+                }
+            }
+            output = fields.keys.sorted().map { key in
+                let field = fields[key]!
                 if case .string(let value) = field { return "\(key)\t\(tsv(value))" }
                 return "\(key)\t\(json(field))"
             }.joined(separator: "\n")
