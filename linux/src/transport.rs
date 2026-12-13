@@ -1,6 +1,7 @@
 use crate::contract::{sha256, terminal_safe, Failure, Result};
 use crate::replies::Response;
 use serde_json::{json, Value};
+use std::collections::{hash_map::Entry, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::mem::MaybeUninit;
@@ -24,7 +25,7 @@ pub struct Device {
 }
 
 impl Device {
-    fn paired(name: &str, address: String) -> Self {
+    fn discovered(name: &str, address: String) -> Self {
         let mut safe_name = name.to_owned();
         for (start, _) in name.to_ascii_lowercase().rmatch_indices(address.as_str()) {
             safe_name.replace_range(start..start + address.len(), "[redacted]");
@@ -86,25 +87,19 @@ pub fn adapter_available() -> bool {
         })
 }
 
-fn parse_paired(output: &str) -> Vec<Device> {
-    let mut devices: Vec<_> = output
-        .lines()
-        .filter_map(|line| {
-            let (address, name) = line.strip_prefix("Device ")?.split_once(' ')?;
-            Some(Device::paired(name.trim(), normalized(address)?))
-        })
-        .collect();
-    devices.sort_by_cached_key(|d| (d.name.to_lowercase(), d.id.clone()));
-    devices
+fn parse_devices(output: &str) -> impl Iterator<Item = Device> + '_ {
+    output.lines().filter_map(|line| {
+        let (address, name) = line.strip_prefix("Device ")?.split_once(' ')?;
+        Some(Device::discovered(name.trim(), normalized(address)?))
+    })
 }
 
-fn paired() -> Vec<Device> {
+fn known_devices() -> Vec<Device> {
     if !adapter_available() {
         return Vec::new();
     }
-    // Older versions offer paired-devices instead of the devices filter.
-    for args in [&["devices", "Paired"][..], &["paired-devices"][..]] {
-        let Ok(output) = Command::new("bluetoothctl")
+    discover(|args| {
+        let output = Command::new("bluetoothctl")
             .args(["--timeout", "2"])
             .args(args)
             .env("LC_ALL", "C")
@@ -112,18 +107,42 @@ fn paired() -> Vec<Device> {
             .stdin(Stdio::null())
             .stderr(Stdio::null())
             .output()
-        else {
-            break;
-        };
-        if output.status.success() {
-            return parse_paired(&String::from_utf8_lossy(&output.stdout));
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    })
+}
+
+fn discover(mut list: impl FnMut(&[&str]) -> Option<String>) -> Vec<Device> {
+    // The unfiltered list includes unbonded devices still known to BlueZ.
+    let known = list(&["devices"])
+        .or_else(|| list(&["devices", "Paired"]))
+        .or_else(|| list(&["paired-devices"]));
+    let connected = list(&["devices", "Connected"]);
+    let mut by_address: HashMap<_, Device> = HashMap::new();
+    for output in [&known, &connected].into_iter().flatten() {
+        for device in parse_devices(output) {
+            match by_address.entry(device.address.clone()) {
+                Entry::Vacant(entry) => {
+                    entry.insert(device);
+                }
+                // Prefer a printer name if only one listing has resolved it.
+                Entry::Occupied(mut entry) if !entry.get().is_p21() && device.is_p21() => {
+                    entry.insert(device);
+                }
+                Entry::Occupied(_) => {}
+            }
         }
     }
-    Vec::new()
+    let mut devices: Vec<_> = by_address.into_values().collect();
+    devices.sort_by_cached_key(|d| (d.name.to_lowercase(), d.id.clone()));
+    devices
 }
 
 pub fn candidates() -> Vec<Device> {
-    paired().into_iter().filter(Device::is_p21).collect()
+    known_devices().into_iter().filter(Device::is_p21).collect()
 }
 
 fn select(all: Vec<Device>, selector: Option<&str>) -> Result<Device> {
@@ -136,16 +155,16 @@ fn select(all: Vec<Device>, selector: Option<&str>) -> Result<Device> {
         return Err(if selector.is_some() && !selected.is_empty() {
             Failure::new(
                 "unsupported_target",
-                "The selected paired device is not named P21 or Nelko.",
+                "The selected Bluetooth device is not named P21 or Nelko.",
             )
         } else {
-            Failure::new("device_not_found", "No matching paired P21 was found.").retryable()
+            Failure::new("device_not_found", "No matching known P21 was found.").retryable()
         });
     };
     if matches.len() != 1 || all.iter().filter(|d| d.id == target.id).count() != 1 {
         return Err(Failure::new(
             "device_ambiguous",
-            "More than one paired device matches the selection.",
+            "More than one known device matches the selection.",
         )
         .with_details(
             json!({"candidates": matches.iter().map(|d| d.fields()).collect::<Vec<_>>()}),
@@ -178,7 +197,7 @@ pub fn connect(
                 "No Bluetooth transport is available on this platform.",
             ));
         }
-        select(paired(), selector)?
+        select(known_devices(), selector)?
     };
     let deadline = Instant::now() + timeout;
     for attempt in 1..=3 {
@@ -441,6 +460,48 @@ mod tests {
     use super::*;
     use crate::contract::{hex, sanitize_json};
 
+    fn bluetoothctl_fixture(template: &str) -> String {
+        // Assemble reserved test addresses at runtime so the privacy guard stays strict.
+        (1..=4).fold(template.to_owned(), |output, last| {
+            let address = [0, 0, 0, 0, 0, last].map(|b| format!("{b:02X}")).join(":");
+            output.replace(&format!("@{last}@"), &address)
+        })
+    }
+
+    #[test]
+    fn discovers_bonded_known_and_connected_printers_once() {
+        let devices = discover(|args| {
+            let template = match args {
+                ["devices", "Paired"] => include_str!("../fixtures/bluetoothctl/paired.txt"),
+                ["devices"] => include_str!("../fixtures/bluetoothctl/known.txt"),
+                ["devices", "Connected"] => include_str!("../fixtures/bluetoothctl/connected.txt"),
+                _ => return None,
+            };
+            Some(bluetoothctl_fixture(template))
+        });
+        assert_eq!(
+            devices
+                .iter()
+                .filter(|device| device.is_p21())
+                .map(|device| device.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Nelko Connected", "P21 Bonded", "P21 Unbonded"]
+        );
+        let printer = select(devices, Some("p21 unbonded")).unwrap();
+        assert_eq!(printer.name, "P21 Unbonded");
+    }
+
+    #[test]
+    fn falls_back_to_legacy_paired_listing_if_unfiltered_listing_fails() {
+        let devices = discover(|args| match args {
+            ["paired-devices"] => Some(bluetoothctl_fixture(include_str!(
+                "../fixtures/bluetoothctl/paired.txt"
+            ))),
+            _ => None,
+        });
+        assert_eq!(select(devices, None).unwrap().name, "P21 Bonded");
+    }
+
     #[test]
     fn discovery_redacts_names_and_matches_address_or_opaque_id() {
         let octets = [2, 34, 79, 143, 180, 218];
@@ -450,10 +511,15 @@ mod tests {
             .collect::<Vec<_>>()
             .join(":");
         let text = format!("Device {address} P21 {address} f{}f\n", hex(&octets));
-        let target = select(parse_paired(&text), Some(&address)).unwrap();
+        let target = select(parse_devices(&text).collect(), Some(&address)).unwrap();
         assert_eq!(target.name, "P21 [redacted] f[redacted]f");
         let id = target.id;
-        assert_eq!(select(parse_paired(&text), Some(&id)).unwrap().id, id);
+        assert_eq!(
+            select(parse_devices(&text).collect(), Some(&id))
+                .unwrap()
+                .id,
+            id
+        );
         let mut reply = json!({"result":[hex(&octets)]});
         sanitize_json(&mut reply);
         assert_eq!(reply, json!({"result":["[redacted]"]}));
@@ -465,7 +531,7 @@ mod tests {
         let other = hex(&[2, 34, 79, 143, 180, 219]);
         let paired = format!("Device {address} P21\nDevice {other} Keyboard\n");
         assert_eq!(
-            select(parse_paired(&paired), Some("Keyboard"))
+            select(parse_devices(&paired).collect(), Some("Keyboard"))
                 .err()
                 .unwrap()
                 .code,
@@ -473,7 +539,10 @@ mod tests {
         );
         let doubled = format!("{paired}Device {other} Nelko\n");
         assert_eq!(
-            select(parse_paired(&doubled), None).err().unwrap().code,
+            select(parse_devices(&doubled).collect(), None)
+                .err()
+                .unwrap()
+                .code,
             "device_ambiguous"
         );
     }

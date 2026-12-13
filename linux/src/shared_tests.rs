@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::time::{Duration, Instant};
 
 fn fixture(bytes: &str) -> Value {
     serde_json::from_str(bytes).unwrap()
@@ -95,7 +96,7 @@ fn shared_reply_decoders_match_full_fields_and_errors() {
 fn shared_cli_envelopes_and_exit_codes() {
     let cases = fixture(include_str!("../../contract/fixtures/cli.json"));
     for case in cases.as_array().unwrap() {
-        let mut args: Vec<_> = case["args"]
+        let args: Vec<_> = case["args"]
             .as_array()
             .unwrap()
             .iter()
@@ -104,10 +105,14 @@ fn shared_cli_envelopes_and_exit_codes() {
         let reply = match case.get("replies") {
             None => run(&args, None),
             Some(replies) => {
-                let expected = match args[0].as_str() {
-                    "config" => vec![b"BEEP \0\r\n".to_vec(), protocol::CONFIG.to_vec()],
+                let mut expected = match args[0].as_str() {
+                    "status" => vec![protocol::STATUS.to_vec(), protocol::ROLL.to_vec()],
+                    "battery" => vec![protocol::BATTERY.to_vec()],
+                    "config" if args.iter().any(|arg| arg == "--beep") => {
+                        vec![b"BEEP \0\r\n".to_vec(), protocol::CONFIG.to_vec()]
+                    }
+                    "config" => vec![protocol::CONFIG.to_vec()],
                     "print" => {
-                        args.extend(["--ack-timeout".into(), "0.1".into()]);
                         let bitmap =
                             crate::raster::Bitmap::from_text(&["Shared fixture".into()]).unwrap();
                         vec![protocol::READINESS.to_vec(), bitmap.encode()]
@@ -120,6 +125,9 @@ fn shared_cli_envelopes_and_exit_codes() {
                     .iter()
                     .map(|r| unhex(r.as_str().unwrap()))
                     .collect();
+                if args[0] == "status" && replies.is_empty() {
+                    expected.truncate(1);
+                }
                 with_printer(&args, expected, replies)
             }
         };
@@ -159,7 +167,17 @@ fn batch_stops_at_preflight_error_then_encodes_relative_png_in_a_plan() {
     let path = temp.path().join("batch.ndjson");
     let png = include_bytes!("../../contract/fixtures/label.png");
     std::fs::write(temp.path().join("label.png"), png).unwrap();
-    let args = ["print-batch", "--file", path.to_str().unwrap(), "--dry-run"].map(str::to_owned);
+    let args = [
+        "print-batch",
+        "--file",
+        path.to_str().unwrap(),
+        "--dry-run",
+        "--ack-timeout",
+        "2.5",
+        "--acl-timeout",
+        "1",
+    ]
+    .map(str::to_owned);
     std::fs::write(
         &path,
         "{\"png\":\"label.png\"}\r\n{\"text\":[\"Second\"]}\r\n",
@@ -203,6 +221,15 @@ fn encode_is_exclusive_and_dry_run_does_not_create_files() {
 
 // Exercise the real tty open, poll, IO, and CLI without a Bluetooth adapter.
 fn with_printer(args: &[String], expected: Vec<Vec<u8>>, replies: Vec<Vec<u8>>) -> cli::Reply {
+    with_delayed_printer(args, expected, replies, Duration::ZERO)
+}
+
+fn with_delayed_printer(
+    args: &[String],
+    expected: Vec<Vec<u8>>,
+    replies: Vec<Vec<u8>>,
+    first_reply_delay: Duration,
+) -> cli::Reply {
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: openpty receives two valid out pointers; optional parameters are null.
     assert_eq!(
@@ -250,9 +277,12 @@ fn with_printer(args: &[String], expected: Vec<Vec<u8>>, replies: Vec<Vec<u8>>) 
             }
             assert!(received == *request, "wire request differs at step {i}");
             if let Some(reply) = replies.get(i) {
+                if i == 0 && !first_reply_delay.is_zero() {
+                    std::thread::sleep(first_reply_delay);
+                }
                 for chunk in reply.chunks(4) {
                     master.write_all(chunk).unwrap();
-                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    std::thread::sleep(Duration::from_millis(5));
                 }
             }
         }
@@ -296,7 +326,7 @@ fn no_adapter_diagnostics_are_structured() {
 }
 
 #[test]
-fn status_over_tty_decodes_roll_and_expands_plain_fields() {
+fn status_over_tty_accepts_delayed_reply_and_expands_plain_fields() {
     let replies = fixture(include_str!("../../contract/fixtures/replies.json"));
     let roll = replies
         .as_array()
@@ -315,11 +345,36 @@ fn status_over_tty_decodes_roll_and_expands_plain_fields() {
         b"BATTERY \x57\0\r\n".to_vec(),
     ];
     let args = ["status", "--yes", "--plain", "--color", "always"].map(str::to_owned);
-    let reply = with_printer(&args, commands, device_bytes);
+    let reply = with_delayed_printer(&args, commands, device_bytes, Duration::from_millis(1500));
     assert_eq!(reply.exit, 0);
     assert!(reply.stdout.contains("status.name\tREADY\n"));
     assert!(reply.stdout.contains("roll.label_length_mm\t40\n"));
     assert!(reply.stdout.contains("battery\t{"));
     assert!(!reply.stdout.contains('\x1b'));
     assert!(reply.stderr.is_empty());
+}
+
+#[test]
+fn silent_status_over_tty_reports_retryable_timeout() {
+    let args = [
+        "status",
+        "--yes",
+        "--json",
+        "--ack-timeout",
+        "0.05",
+        "--acl-timeout",
+        "1",
+    ]
+    .map(str::to_owned);
+    let started = Instant::now();
+    let reply = with_printer(&args, vec![protocol::STATUS.to_vec()], vec![]);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "ignored --ack-timeout"
+    );
+    assert_eq!(reply.exit, 6);
+    let error = &fixture(&reply.stdout)["error"];
+    assert_eq!(error["code"], "reply_timeout");
+    assert_eq!(error["retryable"], true);
+    assert_eq!(error["job_may_have_printed"], false);
 }

@@ -1,8 +1,55 @@
 [
   {
     "args": [
-      "status",
+      "version",
+      "--json"
+    ],
+    "exit": 0,
+    "json": {
+      "dry_run": false,
+      "ok": true,
+      "operation": "p21.version",
+      "result": {
+        "version": "0.0.4"
+      },
+      "warnings": []
+    }
+  },
+  {
+    "args": [
+      "--json",
+      "--version"
+    ],
+    "exit": 0,
+    "json": {
+      "dry_run": false,
+      "ok": true,
+      "operation": "p21.version",
+      "result": {
+        "version": "0.0.4"
+      },
+      "warnings": []
+    }
+  },
+  {
+    "args": [
+      "--version",
+      "--json",
       "--results-only"
+    ],
+    "exit": 0,
+    "json": {
+      "version": "0.0.4"
+    }
+  },
+  {
+    "args": [
+      "status",
+      "--results-only",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
     ],
     "exit": 4,
     "json": {
@@ -20,7 +67,11 @@
   {
     "args": [
       "battery",
-      "--results-only"
+      "--results-only",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
     ],
     "exit": 4,
     "json": {
@@ -40,7 +91,11 @@
       "config",
       "--timeout",
       "0",
-      "--results-only"
+      "--results-only",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
     ],
     "exit": 4,
     "json": {
@@ -60,7 +115,11 @@
       "print",
       "--text",
       "Shared fixture",
-      "--results-only"
+      "--results-only",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
     ],
     "exit": 4,
     "json": {
@@ -183,7 +242,11 @@
       "print",
       "--text",
       "Shared fixture",
-      "--yes"
+      "--yes",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
     ],
     "exit": 8,
     "json": {
@@ -206,7 +269,11 @@
       "print",
       "--text",
       "Shared fixture",
-      "--yes"
+      "--yes",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
     ],
     "exit": 8,
     "json": {
@@ -262,5 +329,132 @@
     "replies": [
       "434f4e4649472000cb00000304020402010d0a"
     ]
+  },
+  {
+    "args": [
+      "status",
+      "--yes",
+      "--json",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
+    ],
+    "exit": 6,
+    "json": {
+      "error": {
+        "code": "reply_timeout",
+        "hint": "Check power and range, or increase --ack-timeout. If settings may have changed, read config before writing again.",
+        "job_may_have_printed": false,
+        "message": "No reply bytes arrived before the query timeout.",
+        "retryable": true
+      },
+      "ok": false,
+      "operation": "p21.status"
+    },
+    "replies": []
+  },
+  {
+    "args": [
+      "status",
+      "--yes",
+      "--json",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
+    ],
+    "exit": 6,
+    "json": {
+      "error": {
+        "code": "reply_timeout",
+        "hint": "Check power and range, or increase --ack-timeout. If settings may have changed, read config before writing again.",
+        "job_may_have_printed": false,
+        "message": "No reply bytes arrived before the query timeout.",
+        "retryable": true
+      },
+      "ok": false,
+      "operation": "p21.status"
+    },
+    "replies": [
+      "00"
+    ]
+  },
+  {
+    "args": [
+      "battery",
+      "--yes",
+      "--json",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
+    ],
+    "exit": 6,
+    "json": {
+      "error": {
+        "code": "reply_timeout",
+        "hint": "Check power and range, or increase --ack-timeout. If settings may have changed, read config before writing again.",
+        "job_may_have_printed": false,
+        "message": "No reply bytes arrived before the query timeout.",
+        "retryable": true
+      },
+      "ok": false,
+      "operation": "p21.battery"
+    },
+    "replies": []
+  },
+  {
+    "args": [
+      "config",
+      "--yes",
+      "--json",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
+    ],
+    "exit": 6,
+    "json": {
+      "error": {
+        "code": "reply_timeout",
+        "hint": "Check power and range, or increase --ack-timeout. If settings may have changed, read config before writing again.",
+        "job_may_have_printed": false,
+        "message": "No reply bytes arrived before the query timeout.",
+        "retryable": true
+      },
+      "ok": false,
+      "operation": "p21.config"
+    },
+    "replies": []
+  },
+  {
+    "args": [
+      "config",
+      "--yes",
+      "--json",
+      "--beep",
+      "off",
+      "--ack-timeout",
+      "0.1",
+      "--acl-timeout",
+      "1"
+    ],
+    "exit": 6,
+    "json": {
+      "error": {
+        "code": "reply_timeout",
+        "details": {
+          "settings_may_have_changed": true
+        },
+        "hint": "Check power and range, or increase --ack-timeout. If settings may have changed, read config before writing again.",
+        "job_may_have_printed": false,
+        "message": "No reply bytes arrived before the query timeout.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.config"
+    },
+    "replies": []
   }
 ]

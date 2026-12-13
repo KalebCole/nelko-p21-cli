@@ -77,7 +77,7 @@ struct ProtocolTiming {
     var readinessTimeout: TimeInterval = 15
     var ackTimeout: TimeInterval = 3
     var openTimeout: TimeInterval = 5
-    static let responseTimeout: TimeInterval = 0.75
+    static let readinessProbeTimeout: TimeInterval = 0.75
     static let pollInterval: TimeInterval = 0.25
     static let grace: TimeInterval = 0.3
 }
@@ -171,7 +171,7 @@ struct P21Protocol {
         let status = try P21Reply.status(ready)
         let roll = try P21Reply.roll(query(Self.rollQuery, session: session))
         // Keep this optional diagnostic last so a slow battery reply cannot interfere with the roll reply.
-        let battery = try query(Self.battery, session: session)
+        let battery = try query(Self.battery, session: session, requiresReply: false)
         var warnings: [String] = []
         if status.status != .ready { warnings.append("Printer status is \(status.status.name).") }
         if status.status != roll.status { warnings.append("Printer status changed between the status and roll queries.") }
@@ -253,8 +253,9 @@ struct P21Protocol {
     private func waitUntilReady(_ session: any Session, poll: Bool) throws {
         let deadline = clock.now() + timing.readinessTimeout
         while true {
-            let probeDeadline = min(deadline, clock.now() + ProtocolTiming.responseTimeout)
-            let reply = try query(Self.readiness, session: session, deadline: probeDeadline)
+            let probeDeadline = min(deadline, clock.now() + ProtocolTiming.readinessProbeTimeout)
+            try write(Self.readiness, session: session, isJob: false)
+            let reply = response(session, deadline: probeDeadline)
             if isReady(reply) { return }
             if reply.truncated || reply.bytes.count > 1 || (!poll && !reply.bytes.isEmpty) {
                 throw OperationFailure(.notReady, "Readiness did not return exactly one zero byte.", retryable: true)
@@ -268,9 +269,13 @@ struct P21Protocol {
 
     private func isReady(_ reply: Response) -> Bool { !reply.truncated && reply.bytes == Data([0]) }
 
-    private func query(_ request: Data, session: any Session, deadline: TimeInterval? = nil) throws -> Response {
+    private func query(_ request: Data, session: any Session, requiresReply: Bool = true) throws -> Response {
         try write(request, session: session, isJob: false)
-        return response(session, deadline: deadline ?? (clock.now() + ProtocolTiming.responseTimeout))
+        let reply = response(session, deadline: clock.now() + timing.ackTimeout)
+        if requiresReply, reply.bytes.isEmpty {
+            throw OperationFailure(.replyTimeout, "No reply bytes arrived before the query timeout.", retryable: true)
+        }
+        return reply
     }
 
     private func response(_ session: any Session, deadline: TimeInterval) -> Response {

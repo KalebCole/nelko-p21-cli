@@ -4,12 +4,14 @@ enum Command: String, CaseIterable {
     case version, schema, devices, status, battery, config, preview, encode, print, printBatch = "print-batch", doctor
 
     var operation: String { "p21." + rawValue }
+    var aliases: [String] { self == .version ? ["--version"] : [] }
+    var names: [String] { [rawValue] + aliases }
 
     var summary: String {
         switch self {
         case .version: return "Show the CLI version."
         case .schema: return "Describe commands, flags, and errors as data."
-        case .devices: return "List matching paired P21 devices without connecting."
+        case .devices: return "List matching P21 devices without connecting."
         case .status: return "Read decoded printer and roll status, plus legacy battery bytes."
         case .battery: return "Read the battery percentage and charging state."
         case .config: return "Read printer configuration or write settings and verify them by reading back."
@@ -17,7 +19,7 @@ enum Command: String, CaseIterable {
         case .encode: return "Write an offline P21 job file."
         case .print: return "Submit one job and wait for acknowledgement."
         case .printBatch: return "Submit jobs from a local NDJSON file in one session."
-        case .doctor: return "Check the OS, Bluetooth transport availability, and paired P21 count without connecting."
+        case .doctor: return "Check the OS, Bluetooth transport availability, and P21 candidate count without connecting."
         }
     }
 
@@ -25,8 +27,8 @@ enum Command: String, CaseIterable {
         switch self {
         case .version, .schema, .devices, .doctor: return []
         case .preview, .encode: return [.png, .text, .out]
-        case .status, .battery: return [.yes, .device, .aclTimeout]
-        case .config: return [.yes, .device, .aclTimeout, .timeout, .beep]
+        case .status, .battery: return [.yes, .device, .aclTimeout, .ackTimeout]
+        case .config: return [.yes, .device, .aclTimeout, .ackTimeout, .timeout, .beep]
         case .print: return [.png, .text, .yes, .device, .aclTimeout, .ackTimeout]
         case .printBatch: return [.file, .maxCount, .yes, .device, .aclTimeout, .readyTimeout, .ackTimeout]
         }
@@ -36,7 +38,7 @@ enum Command: String, CaseIterable {
         switch self {
         case .status:
             return [
-                "device": .string("Paired device name and opaque ID."), "mtu": .string("RFCOMM MTU in bytes."),
+                "device": .string("Selected device name and opaque ID."), "mtu": .string("RFCOMM MTU in bytes."),
                 "ready": .string("True when the status byte is zero."), "readiness_hex": .string("Status byte in hex."),
                 "readiness_truncated": .string("Legacy truncation flag; false on a valid status reply."),
                 "battery": .string("Legacy raw battery data. Use battery for the decoded percentage."),
@@ -69,6 +71,12 @@ enum Command: String, CaseIterable {
                 "auto_off_minutes": .string("Minutes before auto-off, 0 for never, or null for an unknown code."),
                 "auto_off_code": .string("Raw auto-off timer code."),
                 "beep": .string("Whether the beep is enabled.")
+            ]
+        case .doctor:
+            return [
+                "macos_version": .string("macOS version, or not applicable on Linux."),
+                "bluetooth_framework_available": .string("Whether the Bluetooth backend is available. On Linux, a kernel adapter is present."),
+                "paired_p21_count": .string("P21 candidate count: paired on macOS, known or connected on Linux.")
             ]
         default:
             return nil
@@ -117,16 +125,16 @@ enum Flag: String, CaseIterable {
         case .noInput: return "Never prompt. This CLI always requires explicit --yes to connect."
         case .color: return "Control color in human mode. Default: auto."
         case .help: return "Show help."
-        case .device: return "Select a paired device. Overrides NELKO_P21_DEVICE."
+        case .device: return "Select a Bluetooth device, or an absolute tty path on Linux. Overrides NELKO_P21_DEVICE."
         case .yes: return "Authorize opening Bluetooth for this invocation."
         case .png: return "Use a static PNG as the label input."
         case .text: return "Add a centered bold text line. Repeat up to 8 times."
         case .out: return "Write to a new file at this path."
         case .file: return "Read label requests from this NDJSON file."
         case .maxCount: return "Maximum batch size (1 to 500). Default: 50."
-        case .ackTimeout: return "Wait for the first acknowledgement byte (0.05 to 60 s). Default: 3."
+        case .ackTimeout: return "Wait for the first query reply or job acknowledgement byte (0.05 to 60 s). Default: 3 on macOS, 10 on Linux."
         case .readyTimeout: return "Readiness polling budget for subsequent batch jobs (0.05 to 60 s). Default: 15."
-        case .aclTimeout: return "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5."
+        case .aclTimeout: return "Set the Bluetooth open retry window and the Linux socket connect deadline (0.05 to 60 s). Default: 5."
         case .timeout: return "Set the auto-off timer in minutes, or 0 for never."
         case .beep: return "Turn the printer beep on or off."
         }
@@ -164,7 +172,7 @@ enum OperationRequest {
 }
 
 public struct OperationCatalog {
-    static let version = "0.0.3"
+    static let version = "0.0.4"
     private let transport: any Transport
     private let clock: ProtocolClock
 
@@ -383,6 +391,7 @@ public struct OperationCatalog {
                     "name": .string(command.rawValue), "operation": .string(command.operation),
                     "description": .string(command.summary), "flags": .array(command.flags.map(\.schema))
                 ]
+                if !command.aliases.isEmpty { fields["aliases"] = .array(command.aliases.map(JSONValue.string)) }
                 if let resultFields = command.resultFields { fields["result_fields"] = .object(resultFields) }
                 return .object(fields)
             }),

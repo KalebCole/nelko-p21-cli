@@ -2,11 +2,11 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
-    <img alt="nelko-p21 v0.0.3 for macOS and Linux: a JSON-first command line for the Nelko P21 thermal label printer. A label reading Equipment and Shelf 3 feeds out from under a terminal showing a print command and its acknowledged JSON result." src="docs/assets/hero-light.svg" width="100%">
+    <img alt="nelko-p21 v0.0.4 for macOS and Linux: a JSON-first command line for the Nelko P21 thermal label printer. A label reading Equipment and Shelf 3 feeds out from under a terminal showing a print command and its acknowledged JSON result." src="docs/assets/hero-light.svg" width="100%">
   </picture>
 </p>
 
-`nelko-p21` prepares and submits 14 × 40 mm labels to one paired Nelko P21 from macOS or Linux. Every command speaks a stable JSON envelope, every failure says whether the job may have printed, and nothing opens Bluetooth unless you say `--yes`.
+`nelko-p21` prepares and submits 14 × 40 mm labels to a Nelko P21 from macOS or Linux. Every command speaks a stable JSON envelope, every failure says whether the job may have printed, and nothing opens Bluetooth unless you say `--yes`.
 
 A successful submission means the printer returned an acknowledgement. It does not confirm paper output.
 
@@ -14,7 +14,7 @@ A successful submission means the printer returned an acknowledgement. It does n
 
 ## Platforms
 
-v0.0.3 ships two implementations of one contract. They have the same commands, flags, JSON envelopes, error codes, and exit codes, and both are tested against the same fixtures in [contract/](contract/README.md).
+v0.0.4 has two implementations of one contract. They have the same commands, flags, JSON envelopes, error codes, and exit codes, and both are tested against the same fixtures in [contract/](contract/README.md).
 
 | | macOS | Linux |
 | --- | --- | --- |
@@ -22,11 +22,11 @@ v0.0.3 ships two implementations of one contract. They have the same commands, f
 | Needs | macOS 13+, Swift 5.9+ | Stable Rust |
 | Transport | IOBluetooth RFCOMM | Kernel RFCOMM socket, or a tty |
 | Text | CoreText | ASCII bitmap font |
-| Real P21 | Verified in prototype runs | **Not yet verified** |
+| Real P21 | Verified in prototype runs | One print over `/dev/rfcomm0`; direct socket unverified |
 
-Both use RFCOMM channel 1. On Linux, the socket path is AF_BLUETOOTH. Direct use needs a Bluetooth adapter with kernel RFCOMM support, and paired printers are read with `bluetoothctl`. Or pass a bound serial tty such as `--device /dev/rfcomm0`. Linux tests use a pseudo-terminal, not a printer.
+Both use RFCOMM channel 1. Linux needs a Bluetooth adapter with kernel RFCOMM support. It reads known and connected printers with `bluetoothctl` and opens an `AF_BLUETOOTH` RFCOMM socket directly. A bound serial tty such as `--device /dev/rfcomm0` also works.
 
-Windows is not supported. v0.0.3 is a source release: the GitHub release has no prebuilt binaries, so build from source. CI also builds a static x86-64 musl binary for Linux. That binary is not published.
+Windows is not supported. Build v0.0.4 from source. CI also builds a static x86-64 musl binary for Linux. That binary is not published.
 
 ## Quick start
 
@@ -62,13 +62,13 @@ CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
 file linux/target/x86_64-unknown-linux-musl/release/nelko-p21
 ```
 
-Pair the printer in your system Bluetooth settings, then run `nelko-p21 devices --json`. Linux reads paired devices with `bluetoothctl` and opens RFCOMM channel 1 through the kernel. When more than one P21 is paired, pick one by its opaque ID:
+Power on the printer and make it visible in your system Bluetooth settings, then run `nelko-p21 devices --json`. A P21 can pair without bonding and may disappear from BlueZ after disconnecting. If the list is empty, use your system Bluetooth settings to rediscover the printer. Use `nelko-p21 status --yes --json` when one P21 is listed. If more than one appears, pick one by its opaque ID:
 
 ```sh
 nelko-p21 status --device '<opaque ID>' --yes --json
 ```
 
-To use a serial tty instead, bind channel 1 with your system's `rfcomm` utility. Supply the paired printer address privately as `P21_ADDRESS`. Binding may need administrator privileges, and the CLI needs read and write access to the tty (often the `dialout` or `uucp` group).
+The direct socket path needs no `rfcomm bind` and still needs a hardware retest. To use a serial tty, bind channel 1 with your system's `rfcomm` utility. Supply the printer address privately as `P21_ADDRESS`. Binding may need administrator privileges, and the CLI needs read and write access to the tty (often the `dialout` or `uucp` group).
 
 ```sh
 sudo rfcomm bind 0 "$P21_ADDRESS" 1
@@ -168,9 +168,9 @@ All eleven commands exist on both platforms.
 
 | Command | Result |
 | --- | --- |
-| `version` | CLI version |
+| `version`, `--version` | CLI version |
 | `schema` | Machine-readable command, flag, and error catalog |
-| `devices` | Paired P21 candidates by name and opaque ID. No scan, no connection |
+| `devices` | P21 candidates by name and opaque ID. Paired on macOS, known or connected on Linux. No scan or connection |
 | `status` | Decoded printer status and roll details, plus the original readiness and raw battery fields |
 | `battery` | Charge percentage, charging state, and whether the percentage is meaningful |
 | `config` | Printer configuration, with optional auto-off and beep settings and read-back |
@@ -178,7 +178,7 @@ All eleven commands exist on both platforms.
 | `encode` | Local P21 job file, byte count, and SHA-256 |
 | `print` | One job submission and its acknowledgement |
 | `print-batch` | Acknowledgements for a bounded NDJSON batch, stopping at the first failure |
-| `doctor` | Platform diagnostics, Bluetooth transport availability, and paired P21 count. No connection |
+| `doctor` | Platform diagnostics, Bluetooth transport availability, and P21 candidate count. No connection |
 
 Global options work before or after the command:
 
@@ -203,13 +203,13 @@ Options that belong to specific commands:
 | `--max-count COUNT` | `print-batch`. 1 to 500, default 50 |
 | `--yes` | `status`, `battery`, `config`, `print`, `print-batch`. Authorizes opening Bluetooth for this run |
 | `--device SELECTOR` | Same commands as `--yes`. Exact name, opaque ID, or address (input only). On Linux, also an absolute tty path such as `/dev/rfcomm0`. Overrides `NELKO_P21_DEVICE` |
-| `--acl-timeout SECONDS` | Same commands as `--yes`. Wait for a busy transport to clear. Default 5 |
+| `--acl-timeout SECONDS` | Same commands as `--yes`. Sets the open retry window and Linux socket connect deadline. Default 5 |
 | `--timeout 0\|15\|30\|60` | `config`. Auto-off timer in minutes, with 0 for never |
 | `--beep on\|off` | `config`. Enable or disable the printer beep |
-| `--ack-timeout SECONDS` | `print`, `print-batch`. Wait for the first acknowledgement byte. Default 3 |
+| `--ack-timeout SECONDS` | Same commands as `--yes`. Wait for the first query reply or job acknowledgement byte. Default 3 on macOS, 10 on Linux |
 | `--ready-timeout SECONDS` | `print-batch`. Readiness polling budget between jobs. Default 15 |
 
-Connection and print timeout flags accept 0.05 to 60 seconds. The `config --timeout` setting uses minutes.
+Connection and reply timeout flags accept 0.05 to 60 seconds. The `config --timeout` setting uses minutes. A required query reply with no bytes returns `reply_timeout`; a read-only command can be retried. After a print or settings write, check the printer before trying again.
 
 ### Status, battery, and configuration
 
@@ -275,7 +275,7 @@ Exact input pixels produce the same job bytes on both platforms. Text can fit or
 | 3 | Unsupported platform or device<br>`unsupported_target` |
 | 4 | Confirmation or policy refusal<br>`confirmation_required` |
 | 5 | Local rendering, encoding, or output failure<br>`output_conflict` `render_failed` `encode_failed` |
-| 6 | Transport, session, or query protocol failure before any current job write<br>`device_not_found` `device_ambiguous` `transport_busy` `transport_open_failed` `transport_write_failed` `reply_malformed` `reply_wrong_prefix` `reply_wrong_length` `reply_crc_mismatch` `reply_invalid_bcd` `config_verification_failed` |
+| 6 | Transport, session, or query protocol failure before any current job write<br>`device_not_found` `device_ambiguous` `transport_busy` `transport_open_failed` `transport_write_failed` `reply_timeout` `reply_malformed` `reply_wrong_prefix` `reply_wrong_length` `reply_crc_mismatch` `reply_invalid_bcd` `config_verification_failed` |
 | 7 | Readiness gate failed before the current job write<br>`not_ready` `readiness_timeout` |
 | 8 | Acknowledgement failure or an uncertain job write<br>`ack_timeout` `ack_invalid` `transport_write_failed` |
 | 9 | Internal error<br>`internal` |
@@ -288,7 +288,7 @@ Exit 1 is reserved. A `transport_write_failed` exits 6 when it happens before th
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg">
-    <img alt="Architecture: an agent or shell calls the shared nelko-p21 contract. A Swift core uses IOBluetooth RFCOMM on macOS 13 or later and has been verified on hardware. A Rust core uses an AF_BLUETOOTH RFCOMM socket on channel 1 or a serial tty such as /dev/rfcomm0 on Linux and is not yet verified on hardware. Fixtures in contract/ are read by both swift test and cargo test. Windows is not supported." src="docs/assets/architecture-light.svg" width="100%">
+    <img alt="Architecture: an agent or shell calls the shared nelko-p21 contract. A Swift core uses IOBluetooth RFCOMM on macOS 13 or later and has been verified on hardware. A Rust core uses an AF_BLUETOOTH RFCOMM socket on channel 1 or a serial tty on Linux. One Linux print worked via /dev/rfcomm0. The direct socket still needs a hardware retest. Both cores read the same fixtures." src="docs/assets/architecture-light.svg" width="100%">
   </picture>
 </p>
 
@@ -298,13 +298,13 @@ The macOS build is the Swift package: `NelkoP21Core` holds the protocol, the `Tr
 
 The [contract fixtures](contract/README.md) cover the schema, command bytes, reply decoding, error envelopes, and job encoding. `swift test` and `cargo test` both read them, and CI runs a macOS job and a Linux job.
 
-On Linux, `doctor --json` keeps the existing result keys: `macos_version` is `"not applicable"`, and `bluetooth_framework_available` reports whether a kernel Bluetooth adapter is present. With no adapter, `devices` returns an empty list. With no adapter and no explicit tty path, a live command returns `unsupported_target`.
+On Linux, `doctor --json` keeps the existing result keys: `macos_version` is `"not applicable"`, `bluetooth_framework_available` reports whether a kernel Bluetooth adapter is present, and `paired_p21_count` counts the unique known or connected P21 candidates shown by `devices`. With no adapter and no explicit tty path, a live command returns `unsupported_target`.
 
 ## Limitations
 
 The full list, with what was verified on hardware and what was not, lives in [docs/LIMITATIONS.md](docs/LIMITATIONS.md). The short version:
 
-- **Linux is not verified on a real P21.** The RFCOMM socket and tty paths are covered by automated tests, including a pseudo-terminal exchange, but no physical printer has run them yet.
+- **Linux hardware coverage is limited.** A v0.0.3 build printed one label through `/dev/rfcomm0` on a Proxmox host with Intel Bluetooth (`printer_acknowledged: true`, 16 acknowledgement bytes). Discovery and printing through the direct RFCOMM socket still need a hardware retest.
 - **Text can differ across platforms.** Rust text rendering uses a built-in ASCII bitmap font, so it can fit or look different from macOS. Use a PNG for matching output.
 - **Acknowledgement is not paper output.** The reply fields are undecoded. The CLI records software-observable results only.
 - **Limited live evidence.** Only `READY`, `NO_PAPER`, and the stock-roll label block have been observed on this printer. Battery, config, settings, and the other status values were decoded from observed behavior and public protocol notes, not yet verified on live hardware.
@@ -312,7 +312,7 @@ The full list, with what was verified on hardware and what was not, lives in [do
 - **One printer at a time.** Several paired P21s are tested with fakes, not live.
 - **Unsigned macOS binary.** There is no signature or notarization, and first-run Bluetooth permission behavior is unverified in CI.
 - **No Windows support.**
-- **Live acceptance is pending.** The [checklist](docs/live-acceptance.md) covers the first hardware run on either platform.
+- **Full live acceptance is pending.** See the [checklist](docs/live-acceptance.md).
 
 ## Privacy
 

@@ -10,7 +10,7 @@ pub const STATUS: &[u8] = b"\x1b!?";
 pub const ROLL: &[u8] = b"\x1b!o";
 pub const BATTERY: &[u8] = b"BATTERY?\r\n";
 pub const CONFIG: &[u8] = b"CONFIG?\r\n";
-const RESPONSE_TIMEOUT: Duration = Duration::from_millis(750);
+const READINESS_PROBE_TIMEOUT: Duration = Duration::from_millis(750);
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 pub struct Timing {
@@ -42,11 +42,11 @@ pub struct Status {
     pub summary: String,
 }
 
-pub fn status(session: &mut impl Session) -> Result<Status> {
-    let reply = query(session, STATUS, None)?;
+pub fn status(session: &mut impl Session, timeout: Duration) -> Result<Status> {
+    let reply = query(session, STATUS, timeout, true)?;
     let raw = replies::status(&reply)?;
-    let (roll_status, roll) = replies::roll(&query(session, ROLL, None)?)?;
-    let battery = query(session, BATTERY, None)?;
+    let (roll_status, roll) = replies::roll(&query(session, ROLL, timeout, true)?)?;
+    let battery = query(session, BATTERY, timeout, false)?;
     let name = replies::status_name(raw);
     let mut warnings = Vec::new();
     if raw != 0 {
@@ -102,16 +102,16 @@ pub fn status(session: &mut impl Session) -> Result<Status> {
     })
 }
 
-pub fn battery(session: &mut impl Session) -> Result<Value> {
-    replies::battery(&query(session, BATTERY, None)?)
+pub fn battery(session: &mut impl Session, timeout: Duration) -> Result<Value> {
+    replies::battery(&query(session, BATTERY, timeout, true)?)
 }
 
-pub fn config(session: &mut impl Session, settings: &Settings) -> Result<Value> {
+pub fn config(session: &mut impl Session, settings: &Settings, timeout: Duration) -> Result<Value> {
     let mut update = || {
         for command in settings.writes() {
             write(session, &command, false)?;
         }
-        let config = replies::config(&query(session, CONFIG, None)?)?;
+        let config = replies::config(&query(session, CONFIG, timeout, true)?)?;
         let reason = if settings.timer.is_some_and(|t| config["auto_off_code"] != t) {
             Some("CONFIG read-back did not confirm the auto-off timer.")
         } else if settings.beep.is_some_and(|b| config["beep"] != b) {
@@ -172,11 +172,9 @@ pub fn submit(
 fn wait_ready(session: &mut impl Session, timeout: Duration, poll: bool) -> Result<()> {
     let deadline = Instant::now() + timeout;
     loop {
-        let reply = query(
-            session,
-            READINESS,
-            Some(deadline.min(Instant::now() + RESPONSE_TIMEOUT)),
-        )?;
+        let probe_deadline = deadline.min(Instant::now() + READINESS_PROBE_TIMEOUT);
+        write(session, READINESS, false)?;
+        let reply = session.response(probe_deadline);
         if !reply.truncated && reply.bytes == [0] {
             return Ok(());
         }
@@ -198,9 +196,22 @@ fn wait_ready(session: &mut impl Session, timeout: Duration, poll: bool) -> Resu
     }
 }
 
-fn query(session: &mut impl Session, bytes: &[u8], deadline: Option<Instant>) -> Result<Response> {
+fn query(
+    session: &mut impl Session,
+    bytes: &[u8],
+    timeout: Duration,
+    requires_reply: bool,
+) -> Result<Response> {
     write(session, bytes, false)?;
-    Ok(session.response(deadline.unwrap_or_else(|| Instant::now() + RESPONSE_TIMEOUT)))
+    let reply = session.response(Instant::now() + timeout);
+    if requires_reply && reply.bytes.is_empty() {
+        return Err(Failure::new(
+            "reply_timeout",
+            "No reply bytes arrived before the query timeout.",
+        )
+        .retryable());
+    }
+    Ok(reply)
 }
 
 fn write(session: &mut impl Session, mut bytes: &[u8], is_job: bool) -> Result<()> {

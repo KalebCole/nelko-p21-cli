@@ -125,7 +125,7 @@ public struct CommandLineAdapter {
                 }
             } else if argument == "help", invocation.command == nil, !invocation.help {
                 invocation.help = true
-            } else if let command = Command(rawValue: argument), invocation.command == nil {
+            } else if let command = Command.allCases.first(where: { $0.names.contains(argument) }), invocation.command == nil {
                 invocation.command = command
             } else {
                 invalid = invalid ?? OperationFailure(.invalidRequest, "Unrecognized command, flag, or positional argument.")
@@ -172,7 +172,7 @@ public struct CommandLineAdapter {
         if let command {
             return "Usage: nelko-p21 \(command.rawValue) [options]\n\n\(command.summary)\n\nOptions:\n\(options)"
         }
-        let commands = Command.allCases.map { "  \($0.rawValue)\t\($0.summary)" }.joined(separator: "\n")
+        let commands = Command.allCases.map { "  \($0.names.joined(separator: ", "))\t\($0.summary)" }.joined(separator: "\n")
         return "Usage: nelko-p21 COMMAND [options]\n\nCommands:\n\(commands)\n  help [COMMAND]\n\nGlobal options:\n\(options)"
     }
 

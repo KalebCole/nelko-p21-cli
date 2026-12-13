@@ -85,7 +85,7 @@ impl<'a> Invocation<'a> {
                 invocation.help = true;
             } else if let Some(command) = commands()
                 .iter()
-                .find(|c| c["name"] == arg)
+                .find(|c| c["name"] == arg || aliases(c).iter().any(|alias| alias == arg))
                 .filter(|_| invocation.command.is_none())
             {
                 invocation.command = Some(command);
@@ -192,7 +192,7 @@ impl<'a> Invocation<'a> {
             confirmed: self.has("--yes"),
             open_timeout: self.seconds("--acl-timeout", 5.0)?,
             timing: Timing {
-                ack: self.seconds("--ack-timeout", 3.0)?,
+                ack: self.seconds("--ack-timeout", 10.0)?,
                 ready: self.seconds("--ready-timeout", 15.0)?,
             },
         })
@@ -214,12 +214,12 @@ impl<'a> Invocation<'a> {
             )),
             "devices" if dry => Ok(Outcome::plan(
                 "list_paired_candidates",
-                "Would list paired P21 candidates.",
+                "Would list known P21 candidates.",
             )),
             "devices" => {
                 let devices = transport::candidates();
                 let human = if devices.is_empty() {
-                    "No paired P21 candidates.".into()
+                    "No known P21 candidates.".into()
                 } else {
                     devices
                         .iter()
@@ -252,7 +252,7 @@ impl<'a> Invocation<'a> {
                 };
                 Ok(Outcome::new(json!({
                     "macos_version":"not applicable", "bluetooth_framework_available":available, "paired_p21_count":count,
-                }), format!("Linux {}; Bluetooth transport {availability}; paired P21 candidates: {count}.", release.trim())))
+                }), format!("Linux {}; Bluetooth transport {availability}; known P21 candidates: {count}.", release.trim())))
             }
             "preview" | "encode" => {
                 let label = self.label()?;
@@ -298,7 +298,7 @@ impl<'a> Invocation<'a> {
                 }
                 let (device, mut session) = connection.open()?;
                 let mtu = session.mtu();
-                let mut status = protocol::status(&mut session)?;
+                let mut status = protocol::status(&mut session, connection.timing.ack)?;
                 status.fields.insert("device".into(), device.fields());
                 status.fields.insert("mtu".into(), json!(mtu));
                 let mut outcome = Outcome::new(
@@ -317,7 +317,7 @@ impl<'a> Invocation<'a> {
                     ));
                 }
                 let (_, mut session) = connection.open()?;
-                let battery = protocol::battery(&mut session)?;
+                let battery = protocol::battery(&mut session, connection.timing.ack)?;
                 let condition = if battery["charging"] == true {
                     "charging; percentage is unreliable"
                 } else {
@@ -349,7 +349,7 @@ impl<'a> Invocation<'a> {
                     ));
                 }
                 let (_, mut session) = connection.open()?;
-                let config = protocol::config(&mut session, &settings)?;
+                let config = protocol::config(&mut session, &settings, connection.timing.ack)?;
                 let timer = match config["auto_off_minutes"].as_u64() {
                     Some(0) => "never".into(),
                     Some(n) => format!("{n} minutes"),
@@ -485,6 +485,9 @@ fn globals() -> &'static [Value] {
 fn command_flags(command: &Value) -> &[Value] {
     array(&command["flags"])
 }
+fn aliases(command: &Value) -> &[Value] {
+    command["aliases"].as_array().map_or(&[], Vec::as_slice)
+}
 fn flag_name(flag: &Value) -> &str {
     string(&flag["names"][0])
 }
@@ -515,7 +518,14 @@ fn help(command: Option<&Value>) -> String {
     } else {
         let commands = commands()
             .iter()
-            .map(|c| format!("  {}\t{}", string(&c["name"]), string(&c["description"])))
+            .map(|c| {
+                let names = std::iter::once(&c["name"])
+                    .chain(aliases(c))
+                    .map(string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("  {names}\t{}", string(&c["description"]))
+            })
             .collect::<Vec<_>>()
             .join("\n");
         format!("Usage: nelko-p21 COMMAND [options]\n\nCommands:\n{commands}\n  help [COMMAND]\n\nGlobal options:\n{options}")
