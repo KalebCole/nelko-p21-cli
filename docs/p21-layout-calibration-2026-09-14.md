@@ -1,4 +1,4 @@
-# P21 layout calibration run — 2026-09-14
+# P21 layout calibration run: 2026-09-14
 
 > Historical prototype evidence. Disposable probe source and generated job files are preserved on the [`archive/p21-evidence-2026-09-14`](https://github.com/KalebCole/nelko-p21-cli/tree/archive/p21-evidence-2026-09-14) branch rather than on `main`.
 
@@ -44,7 +44,7 @@ response: 000c011203000301121215280f0eed03 (16 bytes)
 close: 0x00000000
 ```
 
-The response matches the earlier accepted raster job exactly. Its semantic fields remain undecoded, so it is treated as an observed acknowledgement shape—not a definitive interpretation of the job outcome.
+The response matches the earlier accepted raster job exactly. Its semantic fields remain undecoded, so it is treated as an observed acknowledgement shape: not a definitive interpretation of the job outcome.
 
 ## Resulting protocol contract (provisional)
 
@@ -57,4 +57,4 @@ The response matches the earlier accepted raster job exactly. Its semantic field
 
 ## Subsequent evidence
 
-The later fourteen-label run confirmed the clockwise layout and is recorded on [issue #4](https://github.com/KalebCole/nelko-p21-cli/issues/4#issuecomment-5672455769). Third-party reverse-engineered sources remain corroboration only. The current Wayfinder map separately tracks the software-observable runtime contract required for the production CLI.
+The later fourteen-label run confirmed the clockwise layout and is recorded on [issue #4](https://github.com/KalebCole/nelko-p21-cli/issues/4#issuecomment-5672455769). See the [candidate protocol](protocol.md) for the current software contract.
