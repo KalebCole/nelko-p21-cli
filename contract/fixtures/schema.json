@@ -14,6 +14,9 @@
   },
   "commands": [
     {
+      "aliases": [
+        "--version"
+      ],
       "description": "Show the CLI version.",
       "flags": [],
       "name": "version",
@@ -26,10 +29,13 @@
       "operation": "p21.schema"
     },
     {
-      "description": "List matching paired P21 devices without connecting.",
+      "description": "List paired P21 devices on macOS or bound RFCOMM ttys on Linux without connecting.",
       "flags": [],
       "name": "devices",
-      "operation": "p21.devices"
+      "operation": "p21.devices",
+      "result_fields": {
+        "devices": "Device names and opaque IDs. On Linux, entries also include path and usable (character device with read and write access)."
+      }
     },
     {
       "description": "Read decoded printer and roll status, plus legacy battery bytes.",
@@ -43,17 +49,25 @@
           "value": null
         },
         {
-          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        },
+        {
+          "description": "Wait for the first query reply or job acknowledgement byte (0.05 to 60 s). Default: 3 on macOS, 10 on Linux.",
+          "names": [
+            "--ack-timeout"
           ],
           "repeatable": false,
           "value": "SECONDS"
@@ -63,7 +77,7 @@
       "operation": "p21.status",
       "result_fields": {
         "battery": "Legacy raw battery data. Use battery for the decoded percentage.",
-        "device": "Paired device name and opaque ID.",
+        "device": "Selected device name and opaque ID.",
         "mtu": "RFCOMM MTU in bytes.",
         "readiness_hex": "Status byte in hex.",
         "readiness_truncated": "Legacy truncation flag; false on a valid status reply.",
@@ -102,17 +116,25 @@
           "value": null
         },
         {
-          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        },
+        {
+          "description": "Wait for the first query reply or job acknowledgement byte (0.05 to 60 s). Default: 3 on macOS, 10 on Linux.",
+          "names": [
+            "--ack-timeout"
           ],
           "repeatable": false,
           "value": "SECONDS"
@@ -138,17 +160,25 @@
           "value": null
         },
         {
-          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
+          ],
+          "repeatable": false,
+          "value": "SECONDS"
+        },
+        {
+          "description": "Wait for the first query reply or job acknowledgement byte (0.05 to 60 s). Default: 3 on macOS, 10 on Linux.",
+          "names": [
+            "--ack-timeout"
           ],
           "repeatable": false,
           "value": "SECONDS"
@@ -271,15 +301,15 @@
           "value": null
         },
         {
-          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
           ],
@@ -287,7 +317,7 @@
           "value": "SECONDS"
         },
         {
-          "description": "Wait for the first acknowledgement byte (0.05 to 60 s). Default: 3.",
+          "description": "Wait for the first query reply or job acknowledgement byte (0.05 to 60 s). Default: 3 on macOS, 10 on Linux.",
           "names": [
             "--ack-timeout"
           ],
@@ -326,15 +356,15 @@
           "value": null
         },
         {
-          "description": "Select a paired device. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
           ],
@@ -350,7 +380,7 @@
           "value": "SECONDS"
         },
         {
-          "description": "Wait for the first acknowledgement byte (0.05 to 60 s). Default: 3.",
+          "description": "Wait for the first query reply or job acknowledgement byte (0.05 to 60 s). Default: 3 on macOS, 10 on Linux.",
           "names": [
             "--ack-timeout"
           ],
@@ -362,10 +392,16 @@
       "operation": "p21.print-batch"
     },
     {
-      "description": "Check the OS, Bluetooth transport availability, and paired P21 count without connecting.",
+      "description": "Check the OS, Bluetooth transport availability, and P21 candidate count without connecting.",
       "flags": [],
       "name": "doctor",
-      "operation": "p21.doctor"
+      "operation": "p21.doctor",
+      "result_fields": {
+        "bluetooth_framework_available": "Whether the Bluetooth backend is available. On Linux, a kernel adapter is present.",
+        "macos_version": "macOS version, or not applicable on Linux.",
+        "paired_p21_count": "Count of paired P21 candidates on macOS, or usable RFCOMM ttys on Linux.",
+        "rfcomm_devices": "Linux only: same list as devices, including /dev/rfcomm0 if present."
+      }
     }
   ],
   "device_environment_variable": "NELKO_P21_DEVICE",
@@ -383,7 +419,8 @@
     {
       "code": "device_not_found",
       "exit_code": 6,
-      "hint": "Pair the P21 in your system Bluetooth settings and check --device."
+      "hint": "Pair the P21 in your system Bluetooth settings and check --device.",
+      "linux_hint": "Pair the P21 with bluetoothctl, then run: sudo rfcomm bind 0 <P21_ADDRESS> 1"
     },
     {
       "code": "device_ambiguous",
@@ -450,6 +487,11 @@
       "code": "ack_invalid",
       "exit_code": 8,
       "hint": "Inspect the printer for possible output before resubmitting."
+    },
+    {
+      "code": "reply_timeout",
+      "exit_code": 6,
+      "hint": "Check power and range, or increase --ack-timeout. If settings may have changed, read config before writing again."
     },
     {
       "code": "reply_malformed",
@@ -599,5 +641,5 @@
     "text_max_lines": 8,
     "text_max_utf8_bytes_per_line": 512
   },
-  "version": "0.0.3"
+  "version": "0.0.4"
 }

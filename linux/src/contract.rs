@@ -67,7 +67,11 @@ impl Failure {
     }
 
     pub fn hint(&self) -> &str {
-        self.metadata()["hint"].as_str().expect("error hint")
+        let metadata = self.metadata();
+        metadata["linux_hint"]
+            .as_str()
+            .or_else(|| metadata["hint"].as_str())
+            .expect("error hint")
     }
 
     pub fn exit(&self) -> u8 {

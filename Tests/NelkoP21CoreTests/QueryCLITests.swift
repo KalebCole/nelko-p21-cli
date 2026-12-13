@@ -3,6 +3,34 @@ import Foundation
 import XCTest
 
 final class QueryCLITests: XCTestCase {
+    func testSilentQueriesReportRetryableTimeout() throws {
+        for command in ["status", "battery", "config"] {
+            let fake = FakeTransport()
+            let reply = fake.cli.run([command, "--yes", "--json"])
+            XCTAssertEqual(reply.exitCode, 6, command)
+            let error = try XCTUnwrap(try jsonObject(reply)["error"] as? [String: Any])
+            XCTAssertEqual(error["code"] as? String, "reply_timeout", command)
+            XCTAssertEqual(error["retryable"] as? Bool, true, command)
+            XCTAssertEqual(error["job_may_have_printed"] as? Bool, false, command)
+            XCTAssertEqual(fake.session.writes.count, 1, command)
+            XCTAssertEqual(fake.session.deadlines.map(\.deadline), [13], command)
+        }
+    }
+
+    func testQueryTimeoutFlagsControlOpenAndReadWindows() throws {
+        for command in ["status", "battery", "config"] {
+            let args = [command, "--yes", "--ack-timeout", "2.5", "--acl-timeout", "0.5"]
+            let blocked = FakeTransport()
+            blocked.staysBlocked = true
+            _ = try assertFailure(blocked.cli.run(args), .transportBusy, exit: 6, mayHavePrinted: false)
+            XCTAssertEqual(blocked.clock.pauses, [0.25, 0.25], command)
+
+            let silent = FakeTransport()
+            XCTAssertEqual(silent.cli.run(args).exitCode, 6, command)
+            XCTAssertEqual(silent.session.deadlines.map(\.deadline), [12.5], command)
+        }
+    }
+
     func testConfigDryRunReportsExactCommandsAndNeverDiscoversOrOpens() throws {
         let fake = FakeTransport()
         let cases = [
@@ -142,7 +170,7 @@ final class QueryCLITests: XCTestCase {
         XCTAssertEqual(changed.session.writes.count, 3)
 
         let noReply = FakeTransport()
-        _ = try assertSettingsFailure(noReply.cli.run(args), .replyWrongLength)
+        _ = try assertSettingsFailure(noReply.cli.run(args), .replyTimeout)
         XCTAssertEqual(noReply.session.writes.count, 3)
 
         let writeFailed = FakeTransport()

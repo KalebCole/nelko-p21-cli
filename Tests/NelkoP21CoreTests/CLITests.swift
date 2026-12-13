@@ -14,7 +14,7 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(object["dry_run"] as? Bool, false)
         XCTAssertEqual(object["warnings"] as? [String], [])
         let version = try jsonObject(cli.run(["-j", "version", "--results-only"], stdoutIsTTY: true))
-        XCTAssertEqual(version["version"] as? String, "0.0.3")
+        XCTAssertEqual(version["version"] as? String, "0.0.4")
         XCTAssertEqual(Set(version.keys), ["version"])
         let failure = cli.run(["print", "--results-only", "-j"], stdoutIsTTY: true)
         _ = try assertFailure(failure, .invalidRequest, exit: 2, mayHavePrinted: false)
@@ -36,7 +36,7 @@ final class CLITests: XCTestCase {
             "confirmation_required": 4, "output_conflict": 5, "render_failed": 5, "encode_failed": 5,
             "png_invalid": 2, "transport_busy": 6, "transport_open_failed": 6, "transport_write_failed": 6,
             "not_ready": 7, "readiness_timeout": 7, "ack_timeout": 8, "ack_invalid": 8, "internal": 9,
-            "reply_malformed": 6, "reply_wrong_prefix": 6, "reply_wrong_length": 6, "reply_crc_mismatch": 6,
+            "reply_timeout": 6, "reply_malformed": 6, "reply_wrong_prefix": 6, "reply_wrong_length": 6, "reply_crc_mismatch": 6,
             "reply_invalid_bcd": 6, "config_verification_failed": 6
         ]
         let errors = try XCTUnwrap(schema["errors"] as? [[String: Any]])
@@ -71,7 +71,7 @@ final class CLITests: XCTestCase {
 
     func testPlainOutputIsStableNoColorAndEscapesTabs() throws {
         let fake = FakeTransport()
-        XCTAssertEqual(fake.cli.run(["version", "-p", "--color", "always"], stdoutIsTTY: true).stdout, "version\t0.0.3\n")
+        XCTAssertEqual(fake.cli.run(["version", "-p", "--color", "always"], stdoutIsTTY: true).stdout, "version\t0.0.4\n")
         let url = URL(fileURLWithPath: "/tmp/example\tfile.p21")
         let output = fake.cli.run(["encode", "--text", "Hello", "--out", url.path, "-p", "-n"])
         let fields = output.stdout.split(separator: "\n").map(String.init)
@@ -120,7 +120,7 @@ final class CLITests: XCTestCase {
         try Renderer.previewPNG(Renderer.render(.text(["From PNG"]))).write(to: png)
         try Data("{\"png\":\"input.png\"}\r\n{\"text\":[\"Second\"]}\r\n".utf8).write(to: jobList)
         let prefix = ["print-batch", "--file", jobList.path]
-        let reply = fake.cli.run(prefix + ["--dry-run"])
+        let reply = fake.cli.run(prefix + ["--dry-run", "--ack-timeout", "2.5", "--acl-timeout", "1"])
         XCTAssertEqual(reply.exitCode, 0)
         let result = try XCTUnwrap(try jsonObject(reply)["result"] as? [String: Any])
         let jobs = try XCTUnwrap(result["jobs"] as? [[String: Any]])

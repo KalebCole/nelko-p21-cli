@@ -1,4 +1,4 @@
-# CLI contract, v0.0.3
+# CLI contract, v0.0.4
 
 `nelko-p21 COMMAND [options]` accepts global options before or after the command. Give each option value as a separate argument. `nelko-p21 COMMAND --help` and `nelko-p21 help COMMAND` describe the options. Use `nelko-p21 schema --json --results-only` for machine-readable command, flag, limit, error, and exit metadata.
 
@@ -18,13 +18,13 @@ Human output is the default in a terminal. It writes results to stdout and error
 
 | Command | Options and behavior |
 | --- | --- |
-| `version` | `version` contains the CLI version. |
+| `version`, `--version` | `version` contains the CLI version. The alias accepts the same output flags. |
 | `schema` | Describes the CLI. Select JSON for the complete catalog. |
-| `devices` | Lists name and ID for paired P21 candidates. No scan or connection. |
-| `doctor` | Reports Bluetooth availability and paired P21 count. On Linux, `macos_version` is `"not applicable"`, and `bluetooth_framework_available` means a kernel adapter is present. No connection or permission test. |
-| `status` | `--yes`, optional `--device` and `--acl-timeout`. Adds decoded `status` and `roll` to device, MTU, readiness, and legacy raw battery fields. An absent or unrecognized legacy battery reply is a warning. A malformed status or roll reply is an error. |
-| `battery` | `--yes`, optional `--device` and `--acl-timeout`. Returns `percent`, `charging`, and `percent_reliable`. The percent is unreliable while charging. |
-| `config` | `--yes`, optional `--device` and `--acl-timeout`. Reads DPI, hardware and firmware versions, the auto-off code and minutes, and the beep state. Optional `--timeout 0\|15\|30\|60` or `--beep on\|off` writes settings and confirms them by reading back. |
+| `devices` | Lists names and opaque IDs for paired P21 candidates on macOS, or numbered `/dev/rfcomm*` nodes on Linux. Linux entries also have `path` and `usable`. No connection. |
+| `doctor` | Reports Bluetooth availability and `paired_p21_count`. Linux reports usable tty count in that field and lists all entries under `rfcomm_devices`. On Linux, `macos_version` is `"not applicable"`, and `bluetooth_framework_available` means a kernel adapter is present. No connection. |
+| `status` | `--yes`, optional `--device`, `--ack-timeout`, and `--acl-timeout`. Adds decoded `status` and `roll` to device, MTU, readiness, and legacy raw battery fields. An absent or unrecognized legacy battery reply is a warning. An absent or malformed status or roll reply is an error. |
+| `battery` | `--yes`, optional `--device`, `--ack-timeout`, and `--acl-timeout`. Returns `percent`, `charging`, and `percent_reliable`. The percent is unreliable while charging. |
+| `config` | `--yes`, optional `--device`, `--ack-timeout`, and `--acl-timeout`. Reads DPI, hardware and firmware versions, the auto-off code and minutes, and the beep state. Optional `--timeout 0\|15\|30\|60` or `--beep on\|off` writes settings and confirms them by reading back. |
 | `preview` | `--text LINE` or `--png FILE`, plus `--out FILE`. Writes the monochrome landscape PNG and reports dimensions and PNG byte count. |
 | `encode` | Same input and output flags as preview. Writes the 3,515-byte job and reports its byte count and SHA-256. |
 | `print` | Same label input as preview, plus `--yes`, optional `--device`, `--acl-timeout`, and `--ack-timeout`. |
@@ -43,9 +43,11 @@ Batch files are UTF-8 NDJSON, at most 1 MiB total and 16 KiB per line, with no b
 
 ## Device and time limits
 
-The default candidate must be exactly one device in the system paired list whose name starts with `P21` or contains `Nelko`, case-insensitively. A paired candidate need not be powered on or in range. Use `--device` with an exact name, opaque ID, or address to select a paired device. It overrides `NELKO_P21_DEVICE`. Non-P21 targets are refused before opening. IDs are the first eight hex characters of SHA-256 over the lowercase, separator-free address. Linux also accepts an absolute tty path such as `/dev/rfcomm0`, which bypasses discovery and uses an ID derived from the path. Addresses are input-only; there is no address display option. Address-shaped output strings are redacted, including unexpected raw response text when it matches the privacy pattern.
+On macOS, auto selection requires exactly one paired candidate whose name starts with `P21` or contains `Nelko`, case-insensitively. Use `--device` with an exact name, opaque ID, or address to select a candidate. It overrides `NELKO_P21_DEVICE`. Non-P21 targets are refused before opening. IDs are the first eight hex characters of SHA-256 over the lowercase, separator-free address. Address-shaped output strings are redacted, including unexpected raw response text when it matches the privacy pattern.
 
-Time options accept seconds from 0.05 to 60. `--acl-timeout` (default 5) sets the busy-open retry window. On macOS it also bounds waiting for ACL disconnect. On Linux it bounds the kernel socket connect wait. Native synchronous opens on macOS and tty opens on Linux can take longer. `--ack-timeout` (default 3) sets how long to wait for the first acknowledgement byte. Response collection allows another 0.3 seconds after the first observed bytes to include trailing fragments. `--ready-timeout` (default 15) bounds polling on subsequent jobs in a batch. Each readiness probe waits up to 0.75 seconds for initial bytes, with the same trailing grace, and eligible retries are spaced by 0.25 seconds after a probe. No readiness query is repeated after the current job starts.
+On Linux, `--device` and `NELKO_P21_DEVICE` take an absolute tty path. The flag takes precedence, followed by the environment variable, then `/dev/rfcomm0`. If neither override is set and `/dev/rfcomm0` is missing, live commands return a non-retryable `device_not_found` with instructions for binding the tty. Linux IDs are derived from the path. In `devices` and `doctor`, `usable` means the path is a character device with read and write access. No tty is opened to verify that flag.
+
+Time options accept seconds from 0.05 to 60. `--acl-timeout` (default 5) sets the busy-open retry window. On macOS it also bounds waiting for ACL disconnect. Native synchronous opens on macOS and tty opens on Linux can take longer. `--ack-timeout` (default 3 on macOS, 10 on Linux) sets how long to wait for the first byte of each query reply or job acknowledgement. A required query reply with no bytes returns `reply_timeout`, which is retryable for read-only commands. Response collection allows another 0.3 seconds after the first observed bytes to include trailing fragments. `--ready-timeout` (default 15) bounds polling on subsequent jobs in a batch. Each readiness probe waits up to 0.75 seconds for initial bytes, with the same trailing grace, and eligible retries are spaced by 0.25 seconds after a probe. No readiness query is repeated after the current job starts.
 
 ## JSON and exit status
 
@@ -72,7 +74,7 @@ Real batch success reports `completed_count` and `jobs` with each acknowledgemen
 | 3 | Unsupported device or unavailable Bluetooth transport | `unsupported_target` |
 | 4 | Confirmation or policy refusal | `confirmation_required` |
 | 5 | Local render, encode, or output failure | `output_conflict`, `render_failed`, `encode_failed` |
-| 6 | Discovery, transport, session, or query protocol failure | `device_not_found`, `device_ambiguous`, `transport_busy`, `transport_open_failed`, `transport_write_failed` before the job write, `reply_malformed`, `reply_wrong_prefix`, `reply_wrong_length`, `reply_crc_mismatch`, `reply_invalid_bcd`, `config_verification_failed` |
+| 6 | Discovery, transport, session, or query protocol failure | `device_not_found`, `device_ambiguous`, `transport_busy`, `transport_open_failed`, `transport_write_failed` before the job write, `reply_timeout`, `reply_malformed`, `reply_wrong_prefix`, `reply_wrong_length`, `reply_crc_mismatch`, `reply_invalid_bcd`, `config_verification_failed` |
 | 7 | Readiness gate failure before the current job write | `not_ready`, `readiness_timeout` |
 | 8 | Acknowledgement failure or an uncertain job write | `ack_timeout`, `ack_invalid`, `transport_write_failed` during the job write |
 | 9 | Internal error | `internal` |

@@ -77,6 +77,7 @@ public enum ErrorCode: String, CaseIterable {
     case transportBusy = "transport_busy", transportOpenFailed = "transport_open_failed"
     case transportWriteFailed = "transport_write_failed", notReady = "not_ready"
     case readinessTimeout = "readiness_timeout", ackTimeout = "ack_timeout", ackInvalid = "ack_invalid"
+    case replyTimeout = "reply_timeout"
     case replyMalformed = "reply_malformed", replyWrongPrefix = "reply_wrong_prefix", replyWrongLength = "reply_wrong_length"
     case replyCRCMismatch = "reply_crc_mismatch", replyInvalidBCD = "reply_invalid_bcd"
     case configVerificationFailed = "config_verification_failed"
@@ -89,7 +90,7 @@ public enum ErrorCode: String, CaseIterable {
         case .confirmationRequired: return .policy
         case .outputConflict, .renderFailed, .encodeFailed: return .output
         case .deviceNotFound, .deviceAmbiguous, .transportBusy, .transportOpenFailed, .transportWriteFailed,
-             .replyMalformed, .replyWrongPrefix, .replyWrongLength, .replyCRCMismatch, .replyInvalidBCD,
+             .replyTimeout, .replyMalformed, .replyWrongPrefix, .replyWrongLength, .replyCRCMismatch, .replyInvalidBCD,
              .configVerificationFailed:
             return .transport
         case .notReady, .readinessTimeout: return .readiness
@@ -115,6 +116,7 @@ public enum ErrorCode: String, CaseIterable {
         case .notReady: return "Check the printer and supplies, then run status --yes."
         case .readinessTimeout: return "Check power and range, let the printer finish, then run status --yes."
         case .ackTimeout, .ackInvalid: return "Inspect the printer for possible output before resubmitting."
+        case .replyTimeout: return "Check power and range, or increase --ack-timeout. If settings may have changed, read config before writing again."
         case .replyMalformed, .replyWrongPrefix, .replyWrongLength, .replyCRCMismatch, .replyInvalidBCD:
             return "Check the printer model and link. For a settings update, read config before attempting another write."
         case .configVerificationFailed: return "Read config --yes to check the current settings before attempting another write."
