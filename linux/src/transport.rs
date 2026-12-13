@@ -1,14 +1,13 @@
-use crate::contract::{sha256, terminal_safe, Failure, Result};
+use crate::contract::{sha256, Failure, Result};
 use crate::replies::Response;
 use serde_json::{json, Value};
-use std::collections::{hash_map::Entry, HashMap};
+use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::fs::{FileTypeExt, OpenOptionsExt};
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -17,59 +16,46 @@ const REPLY_LIMIT: usize = 256;
 // Linux RFCOMM is a stream, and the kernel segments writes for the negotiated MTU.
 const WRITE_CHUNK: usize = 127;
 
+pub const DEFAULT_NODE: &str = "rfcomm0";
+
 pub struct Device {
-    name: String,
     id: String,
-    original_name: String,
-    address: String,
 }
 
 impl Device {
-    fn discovered(name: &str, address: String) -> Self {
-        let mut safe_name = name.to_owned();
-        for (start, _) in name.to_ascii_lowercase().rmatch_indices(address.as_str()) {
-            safe_name.replace_range(start..start + address.len(), "[redacted]");
-        }
+    fn serial(path: &Path) -> Self {
         Self {
-            name: terminal_safe(&safe_name),
-            id: sha256(address.as_bytes())[..8].to_owned(),
-            original_name: name.to_owned(),
-            address,
-        }
-    }
-
-    fn serial(path: &str) -> Self {
-        Self {
-            name: "RFCOMM serial".into(),
-            id: sha256(path.as_bytes())[..8].to_owned(),
-            original_name: String::new(),
-            address: String::new(),
+            id: sha256(path.as_os_str().as_encoded_bytes())[..8].to_owned(),
         }
     }
 
     pub fn fields(&self) -> Value {
-        json!({"name": self.name, "id": self.id})
+        json!({"name": "RFCOMM serial", "id": self.id})
     }
 
     pub fn description(&self) -> String {
-        format!("{} ({})", self.name, self.id)
-    }
-
-    fn is_p21(&self) -> bool {
-        let name = self.name.to_lowercase();
-        name.starts_with("p21") || name.contains("nelko")
-    }
-
-    fn matches(&self, selector: &str) -> bool {
-        self.original_name.to_lowercase() == selector.to_lowercase()
-            || self.id.eq_ignore_ascii_case(selector)
-            || normalized(selector).is_some_and(|s| s == self.address)
+        format!("RFCOMM serial ({})", self.id)
     }
 }
 
-fn normalized(address: &str) -> Option<String> {
-    let compact = address.replace([':', '-'], "").to_ascii_lowercase();
-    (compact.len() == 12 && compact.bytes().all(|b| b.is_ascii_hexdigit())).then_some(compact)
+pub struct SerialNode {
+    path: PathBuf,
+    pub usable: bool,
+}
+
+impl SerialNode {
+    pub fn fields(&self) -> Value {
+        let device = Device::serial(&self.path);
+        json!({
+            "name": "RFCOMM serial", "id": device.id,
+            "path": self.path, "usable": self.usable,
+        })
+    }
+
+    pub fn description(&self) -> String {
+        let state = if self.usable { "usable" } else { "unusable" };
+        format!("{} ({state})", self.path.display())
+    }
 }
 
 pub fn adapter_available() -> bool {
@@ -87,97 +73,41 @@ pub fn adapter_available() -> bool {
         })
 }
 
-fn parse_devices(output: &str) -> impl Iterator<Item = Device> + '_ {
-    output.lines().filter_map(|line| {
-        let (address, name) = line.strip_prefix("Device ")?.split_once(' ')?;
-        Some(Device::discovered(name.trim(), normalized(address)?))
-    })
-}
-
-fn known_devices() -> Vec<Device> {
-    if !adapter_available() {
-        return Vec::new();
-    }
-    discover(|args| {
-        let output = Command::new("bluetoothctl")
-            .args(["--timeout", "2"])
-            .args(args)
-            .env("LC_ALL", "C")
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-    })
-}
-
-fn discover(mut list: impl FnMut(&[&str]) -> Option<String>) -> Vec<Device> {
-    // The unfiltered list includes unbonded devices still known to BlueZ.
-    let known = list(&["devices"])
-        .or_else(|| list(&["devices", "Paired"]))
-        .or_else(|| list(&["paired-devices"]));
-    let connected = list(&["devices", "Connected"]);
-    let mut by_address: HashMap<_, Device> = HashMap::new();
-    for output in [&known, &connected].into_iter().flatten() {
-        for device in parse_devices(output) {
-            match by_address.entry(device.address.clone()) {
-                Entry::Vacant(entry) => {
-                    entry.insert(device);
-                }
-                // Prefer a printer name if only one listing has resolved it.
-                Entry::Occupied(mut entry) if !entry.get().is_p21() && device.is_p21() => {
-                    entry.insert(device);
-                }
-                Entry::Occupied(_) => {}
-            }
-        }
-    }
-    let mut devices: Vec<_> = by_address.into_values().collect();
-    devices.sort_by_cached_key(|d| (d.name.to_lowercase(), d.id.clone()));
-    devices
-}
-
-pub fn candidates() -> Vec<Device> {
-    known_devices().into_iter().filter(Device::is_p21).collect()
-}
-
-fn select(all: Vec<Device>, selector: Option<&str>) -> Result<Device> {
-    let selected: Vec<_> = all
-        .iter()
-        .filter(|d| selector.is_none_or(|s| d.matches(s)))
+pub fn serial_nodes(root: &Path) -> Vec<SerialNode> {
+    let mut nodes: Vec<_> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry.file_name().to_str().is_some_and(|name| {
+                name.strip_prefix("rfcomm").is_some_and(|index| {
+                    !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+                })
+            })
+        })
+        .filter_map(|entry| {
+            let path = entry.path();
+            let metadata = fs::metadata(&path).ok()?;
+            let usable = metadata.file_type().is_char_device() && has_serial_access(&path);
+            Some(SerialNode { path, usable })
+        })
         .collect();
-    let matches: Vec<_> = selected.iter().copied().filter(|d| d.is_p21()).collect();
-    let Some(target) = matches.first() else {
-        return Err(if selector.is_some() && !selected.is_empty() {
-            Failure::new(
-                "unsupported_target",
-                "The selected Bluetooth device is not named P21 or Nelko.",
-            )
-        } else {
-            Failure::new("device_not_found", "No matching known P21 was found.").retryable()
-        });
+    nodes.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    nodes
+}
+
+fn has_serial_access(path: &Path) -> bool {
+    // Opening a bound tty can initiate a Bluetooth connection. Check permissions without opening it.
+    let Ok(path) = CString::new(path.as_os_str().as_encoded_bytes()) else {
+        return false;
     };
-    if matches.len() != 1 || all.iter().filter(|d| d.id == target.id).count() != 1 {
-        return Err(Failure::new(
-            "device_ambiguous",
-            "More than one known device matches the selection.",
-        )
-        .with_details(
-            json!({"candidates": matches.iter().map(|d| d.fields()).collect::<Vec<_>>()}),
-        ));
-    }
-    let id = target.id.clone();
-    all.into_iter()
-        .find(|d| d.id == id)
-        .ok_or_else(|| Failure::new("internal", "Device selection failed."))
+    // SAFETY: path is a live, NUL-terminated path.
+    unsafe { libc::access(path.as_ptr(), libc::R_OK | libc::W_OK) == 0 }
 }
 
 pub fn connect(
-    selector: Option<&str>,
+    root: &Path,
+    explicit_path: Option<&Path>,
     confirmed: bool,
     timeout: Duration,
 ) -> Result<(Device, Stream)> {
@@ -187,26 +117,24 @@ pub fn connect(
             "Opening Bluetooth requires --yes.",
         ));
     }
-    let path = selector.filter(|s| Path::new(s).is_absolute());
-    let device = if let Some(path) = path {
-        Device::serial(path)
-    } else {
-        if !adapter_available() {
-            return Err(Failure::new(
-                "unsupported_target",
-                "No Bluetooth transport is available on this platform.",
-            ));
+    let default_path;
+    let path = match explicit_path {
+        Some(path) => path,
+        None => {
+            default_path = root.join(DEFAULT_NODE);
+            if matches!(default_path.try_exists(), Ok(false)) {
+                return Err(Failure::new(
+                    "device_not_found",
+                    "The default RFCOMM device /dev/rfcomm0 is missing.",
+                ));
+            }
+            &default_path
         }
-        select(known_devices(), selector)?
     };
     let deadline = Instant::now() + timeout;
     for attempt in 1..=3 {
-        let opened = match path {
-            Some(path) => Stream::tty(path),
-            None => rfcomm::open(&device.address, deadline),
-        };
-        match opened {
-            Ok(session) => return Ok((device, session)),
+        match Stream::tty(path) {
+            Ok(session) => return Ok((Device::serial(path), session)),
             Err(e)
                 if matches!(
                     e.raw_os_error(),
@@ -242,11 +170,11 @@ pub trait Session {
 
 pub struct Stream {
     file: File,
-    original_tty: Option<libc::termios>,
+    original_tty: libc::termios,
 }
 
 impl Stream {
-    fn tty(path: &str) -> io::Result<Self> {
+    fn tty(path: &Path) -> io::Result<Self> {
         if !fs::metadata(path)?.file_type().is_char_device() {
             return Err(io::ErrorKind::InvalidInput.into());
         }
@@ -275,17 +203,15 @@ impl Stream {
         };
         Ok(Self {
             file,
-            original_tty: Some(original),
+            original_tty: original,
         })
     }
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        if let Some(original) = &self.original_tty {
-            // SAFETY: The file is still open while restoring its termios.
-            unsafe { libc::tcsetattr(self.file.as_raw_fd(), libc::TCSANOW, original) };
-        }
+        // SAFETY: The file is still open while restoring its termios.
+        unsafe { libc::tcsetattr(self.file.as_raw_fd(), libc::TCSANOW, &self.original_tty) };
     }
 }
 
@@ -366,184 +292,9 @@ fn wait(fd: RawFd, event: libc::c_short, deadline: Instant) -> io::Result<()> {
         // SAFETY: descriptor points to one initialized pollfd.
         match cvt(unsafe { libc::poll(&mut descriptor, 1, millis) }) {
             Ok(0) => continue,
-            Ok(_) => return Ok(()), // Let the caller read, write, or check SO_ERROR on hangup/error.
+            Ok(_) => return Ok(()), // Let the caller read or write on hangup/error.
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         }
-    }
-}
-
-#[cfg(target_os = "linux")]
-mod rfcomm {
-    use super::*;
-    use std::mem::size_of;
-    use std::os::fd::FromRawFd;
-
-    const BTPROTO_RFCOMM: libc::c_int = 3;
-
-    #[repr(C)]
-    struct SockaddrRc {
-        family: libc::sa_family_t,
-        address: [u8; 6],
-        channel: u8,
-        padding: u8,
-    }
-
-    pub(super) fn open(address: &str, deadline: Instant) -> io::Result<Stream> {
-        let mut target = SockaddrRc {
-            family: libc::AF_BLUETOOTH as libc::sa_family_t,
-            address: [0; 6],
-            channel: 1,
-            padding: 0,
-        };
-        for (index, octet) in target.address.iter_mut().rev().enumerate() {
-            *octet = u8::from_str_radix(&address[2 * index..2 * index + 2], 16)
-                .map_err(|_| io::ErrorKind::InvalidInput)?;
-        }
-        // SAFETY: socket returns a new descriptor on success; File takes sole ownership.
-        let file = unsafe {
-            let fd = cvt(libc::socket(
-                libc::AF_BLUETOOTH,
-                libc::SOCK_STREAM | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-                BTPROTO_RFCOMM,
-            ))?;
-            File::from_raw_fd(fd)
-        };
-        let fd = file.as_raw_fd();
-        // SAFETY: target has the Linux sockaddr_rc layout and lives for the call.
-        let connected = cvt(unsafe {
-            libc::connect(
-                fd,
-                std::ptr::from_ref(&target).cast(),
-                size_of::<SockaddrRc>() as libc::socklen_t,
-            )
-        });
-        if let Err(e) = connected {
-            if !matches!(e.raw_os_error(), Some(libc::EINPROGRESS | libc::EINTR)) {
-                return Err(e);
-            }
-            wait(fd, libc::POLLOUT, deadline)?;
-            let mut error: libc::c_int = 0;
-            let mut length = size_of::<libc::c_int>() as libc::socklen_t;
-            // SAFETY: Both out pointers are valid and length covers the error integer.
-            cvt(unsafe {
-                libc::getsockopt(
-                    fd,
-                    libc::SOL_SOCKET,
-                    libc::SO_ERROR,
-                    std::ptr::from_mut(&mut error).cast(),
-                    &mut length,
-                )
-            })?;
-            if error != 0 {
-                return Err(io::Error::from_raw_os_error(error));
-            }
-        }
-        Ok(Stream {
-            file,
-            original_tty: None,
-        })
-    }
-}
-
-// Offline commands and pseudo-terminal tests can also run on macOS.
-#[cfg(not(target_os = "linux"))]
-mod rfcomm {
-    use super::*;
-    pub(super) fn open(_address: &str, _deadline: Instant) -> io::Result<Stream> {
-        Err(io::ErrorKind::Unsupported.into())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::contract::{hex, sanitize_json};
-
-    fn bluetoothctl_fixture(template: &str) -> String {
-        // Assemble reserved test addresses at runtime so the privacy guard stays strict.
-        (1..=4).fold(template.to_owned(), |output, last| {
-            let address = [0, 0, 0, 0, 0, last].map(|b| format!("{b:02X}")).join(":");
-            output.replace(&format!("@{last}@"), &address)
-        })
-    }
-
-    #[test]
-    fn discovers_bonded_known_and_connected_printers_once() {
-        let devices = discover(|args| {
-            let template = match args {
-                ["devices", "Paired"] => include_str!("../fixtures/bluetoothctl/paired.txt"),
-                ["devices"] => include_str!("../fixtures/bluetoothctl/known.txt"),
-                ["devices", "Connected"] => include_str!("../fixtures/bluetoothctl/connected.txt"),
-                _ => return None,
-            };
-            Some(bluetoothctl_fixture(template))
-        });
-        assert_eq!(
-            devices
-                .iter()
-                .filter(|device| device.is_p21())
-                .map(|device| device.name.as_str())
-                .collect::<Vec<_>>(),
-            ["Nelko Connected", "P21 Bonded", "P21 Unbonded"]
-        );
-        let printer = select(devices, Some("p21 unbonded")).unwrap();
-        assert_eq!(printer.name, "P21 Unbonded");
-    }
-
-    #[test]
-    fn falls_back_to_legacy_paired_listing_if_unfiltered_listing_fails() {
-        let devices = discover(|args| match args {
-            ["paired-devices"] => Some(bluetoothctl_fixture(include_str!(
-                "../fixtures/bluetoothctl/paired.txt"
-            ))),
-            _ => None,
-        });
-        assert_eq!(select(devices, None).unwrap().name, "P21 Bonded");
-    }
-
-    #[test]
-    fn discovery_redacts_names_and_matches_address_or_opaque_id() {
-        let octets = [2, 34, 79, 143, 180, 218];
-        let address = octets
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect::<Vec<_>>()
-            .join(":");
-        let text = format!("Device {address} P21 {address} f{}f\n", hex(&octets));
-        let target = select(parse_devices(&text).collect(), Some(&address)).unwrap();
-        assert_eq!(target.name, "P21 [redacted] f[redacted]f");
-        let id = target.id;
-        assert_eq!(
-            select(parse_devices(&text).collect(), Some(&id))
-                .unwrap()
-                .id,
-            id
-        );
-        let mut reply = json!({"result":[hex(&octets)]});
-        sanitize_json(&mut reply);
-        assert_eq!(reply, json!({"result":["[redacted]"]}));
-    }
-
-    #[test]
-    fn rejects_non_printer_or_ambiguous_selection() {
-        let address = hex(&[2, 34, 79, 143, 180, 218]);
-        let other = hex(&[2, 34, 79, 143, 180, 219]);
-        let paired = format!("Device {address} P21\nDevice {other} Keyboard\n");
-        assert_eq!(
-            select(parse_devices(&paired).collect(), Some("Keyboard"))
-                .err()
-                .unwrap()
-                .code,
-            "unsupported_target"
-        );
-        let doubled = format!("{paired}Device {other} Nelko\n");
-        assert_eq!(
-            select(parse_devices(&doubled).collect(), None)
-                .err()
-                .unwrap()
-                .code,
-            "device_ambiguous"
-        );
     }
 }

@@ -11,7 +11,7 @@ enum Command: String, CaseIterable {
         switch self {
         case .version: return "Show the CLI version."
         case .schema: return "Describe commands, flags, and errors as data."
-        case .devices: return "List matching P21 devices without connecting."
+        case .devices: return "List paired P21 devices on macOS or bound RFCOMM ttys on Linux without connecting."
         case .status: return "Read decoded printer and roll status, plus legacy battery bytes."
         case .battery: return "Read the battery percentage and charging state."
         case .config: return "Read printer configuration or write settings and verify them by reading back."
@@ -72,11 +72,14 @@ enum Command: String, CaseIterable {
                 "auto_off_code": .string("Raw auto-off timer code."),
                 "beep": .string("Whether the beep is enabled.")
             ]
+        case .devices:
+            return ["devices": .string("Device names and opaque IDs. On Linux, entries also include path and usable (character device with read and write access).")]
         case .doctor:
             return [
                 "macos_version": .string("macOS version, or not applicable on Linux."),
                 "bluetooth_framework_available": .string("Whether the Bluetooth backend is available. On Linux, a kernel adapter is present."),
-                "paired_p21_count": .string("P21 candidate count: paired on macOS, known or connected on Linux.")
+                "paired_p21_count": .string("Count of paired P21 candidates on macOS, or usable RFCOMM ttys on Linux."),
+                "rfcomm_devices": .string("Linux only: same list as devices, including /dev/rfcomm0 if present.")
             ]
         default:
             return nil
@@ -104,7 +107,7 @@ enum Flag: String, CaseIterable {
 
     var value: String? {
         switch self {
-        case .device: return "NAME_OR_ID_OR_ADDRESS"
+        case .device: return "SELECTOR"
         case .png, .out, .file: return "FILE"
         case .text: return "LINE"
         case .ackTimeout, .readyTimeout, .aclTimeout: return "SECONDS"
@@ -125,7 +128,7 @@ enum Flag: String, CaseIterable {
         case .noInput: return "Never prompt. This CLI always requires explicit --yes to connect."
         case .color: return "Control color in human mode. Default: auto."
         case .help: return "Show help."
-        case .device: return "Select a Bluetooth device, or an absolute tty path on Linux. Overrides NELKO_P21_DEVICE."
+        case .device: return "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0."
         case .yes: return "Authorize opening Bluetooth for this invocation."
         case .png: return "Use a static PNG as the label input."
         case .text: return "Add a centered bold text line. Repeat up to 8 times."
@@ -134,7 +137,7 @@ enum Flag: String, CaseIterable {
         case .maxCount: return "Maximum batch size (1 to 500). Default: 50."
         case .ackTimeout: return "Wait for the first query reply or job acknowledgement byte (0.05 to 60 s). Default: 3 on macOS, 10 on Linux."
         case .readyTimeout: return "Readiness polling budget for subsequent batch jobs (0.05 to 60 s). Default: 15."
-        case .aclTimeout: return "Set the Bluetooth open retry window and the Linux socket connect deadline (0.05 to 60 s). Default: 5."
+        case .aclTimeout: return "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5."
         case .timeout: return "Set the auto-off timer in minutes, or 0 for never."
         case .beep: return "Turn the printer beep on or off."
         }
@@ -398,8 +401,12 @@ public struct OperationCatalog {
             "global_flags": .array(Flag.global.map(\.schema)),
             "help_command": .string("help [COMMAND]"),
             "errors": .array(ErrorCode.allCases.map {
-                .object(["code": .string($0.rawValue), "exit_code": .integer(Int($0.exitClass.status)), "hint": .string($0.hint)]
-                    .merging($0 == .transportWriteFailed ? ["ambiguous_exit_code": .integer(Int(ExitClass.ambiguous.status))] : [:]) { _, new in new })
+                var fields: [String: JSONValue] = ["code": .string($0.rawValue), "exit_code": .integer(Int($0.exitClass.status)), "hint": .string($0.hint)]
+                if $0 == .transportWriteFailed { fields["ambiguous_exit_code"] = .integer(Int(ExitClass.ambiguous.status)) }
+                if $0 == .deviceNotFound {
+                    fields["linux_hint"] = .string("Pair the P21 with bluetoothctl, then run: sudo rfcomm bind 0 <P21_ADDRESS> 1")
+                }
+                return .object(fields)
             }),
             "exit_codes": .array(ExitClass.allCases.map {
                 .object(["code": .integer(Int($0.status)), "description": .string($0.description)])

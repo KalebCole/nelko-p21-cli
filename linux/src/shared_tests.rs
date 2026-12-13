@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
+use std::os::unix::fs::symlink;
 use std::time::{Duration, Instant};
 
 fn fixture(bytes: &str) -> Value {
@@ -13,7 +14,8 @@ fn fixture(bytes: &str) -> Value {
 }
 
 fn run(args: &[String], device: Option<&str>) -> cli::Reply {
-    cli::run(args, device, false, false)
+    let root = tempfile::tempdir().unwrap();
+    cli::run(args, device, root.path(), false, false)
 }
 
 #[test]
@@ -133,12 +135,13 @@ fn shared_cli_envelopes_and_exit_codes() {
         };
         assert_eq!(reply.exit, case["exit"], "{args:?}");
         assert_eq!(reply.stderr, "", "{args:?}");
-        assert_eq!(fixture(&reply.stdout), case["json"], "{args:?}");
+        let expected_json = case.get("linux_json").unwrap_or(&case["json"]);
+        assert_eq!(&fixture(&reply.stdout), expected_json, "{args:?}");
     }
 }
 
 #[test]
-fn serial_path_sends_one_exact_golden_job_and_reads_fragmented_ack() {
+fn default_serial_path_sends_one_exact_golden_job_and_reads_fragmented_ack() {
     let expected = include_bytes!("../../contract/fixtures/label.p21");
     let png = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -146,10 +149,15 @@ fn serial_path_sends_one_exact_golden_job_and_reads_fragmented_ack() {
     );
     let args = ["print", "--png", png, "--yes", "--no-input"].map(str::to_owned);
     let ack: Vec<_> = (0..16).collect();
-    let reply = with_printer(
-        &args,
+    let reply = tty_exchange(
         vec![protocol::READINESS.to_vec(), expected.to_vec()],
         vec![vec![0], ack.clone()],
+        Duration::ZERO,
+        |tty| {
+            let root = tempfile::tempdir().unwrap();
+            symlink(tty, root.path().join("rfcomm0")).unwrap();
+            cli::run(&args, None, root.path(), false, false)
+        },
     );
     assert_eq!(reply.exit, 0);
     let result = fixture(&reply.stdout);
@@ -230,6 +238,12 @@ fn with_delayed_printer(
     replies: Vec<Vec<u8>>,
     first_reply_delay: Duration,
 ) -> cli::Reply {
+    tty_exchange(expected, replies, first_reply_delay, |path| {
+        run(args, Some(path))
+    })
+}
+
+fn pseudo_terminal() -> (File, File, String) {
     let (mut master, mut slave) = (-1, -1);
     // SAFETY: openpty receives two valid out pointers; optional parameters are null.
     assert_eq!(
@@ -245,7 +259,7 @@ fn with_delayed_printer(
         0
     );
     // SAFETY: openpty returned two new, distinct descriptors.
-    let (mut master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
+    let (master, slave) = unsafe { (File::from_raw_fd(master), File::from_raw_fd(slave)) };
     let mut name = [0; 256];
     // SAFETY: name points to 256 writable bytes and slave still owns the fd.
     assert_eq!(
@@ -255,7 +269,18 @@ fn with_delayed_printer(
     // SAFETY: ttyname_r provided a NUL-terminated path on success.
     let path = unsafe { std::ffi::CStr::from_ptr(name.as_ptr()) }
         .to_str()
-        .unwrap();
+        .unwrap()
+        .to_owned();
+    (master, slave, path)
+}
+
+fn tty_exchange(
+    expected: Vec<Vec<u8>>,
+    replies: Vec<Vec<u8>>,
+    first_reply_delay: Duration,
+    invoke: impl FnOnce(&str) -> cli::Reply,
+) -> cli::Reply {
+    let (mut master, _slave, path) = pseudo_terminal();
     let server = std::thread::spawn(move || {
         for (i, request) in expected.iter().enumerate() {
             let mut received = vec![0; request.len()];
@@ -288,7 +313,7 @@ fn with_delayed_printer(
         }
         master
     });
-    let outcome = run(args, Some(path));
+    let outcome = invoke(&path);
     let mut master = server.join().unwrap();
     let mut descriptor = libc::pollfd {
         fd: master.as_raw_fd(),
@@ -307,22 +332,92 @@ fn with_delayed_printer(
 }
 
 #[test]
-fn no_adapter_diagnostics_are_structured() {
-    if crate::transport::adapter_available() {
-        return;
-    }
-    let doctor = run(&["doctor".into()], None);
-    assert_eq!(doctor.exit, 0);
+fn devices_and_doctor_report_none_one_and_multiple_rfcomm_nodes() {
+    let root = tempfile::tempdir().unwrap();
+    let default = root.path().join("rfcomm0");
+    let other = root.path().join("rfcomm2");
+    let (_master, _slave, tty) = pseudo_terminal();
+    let diagnostics = |command| {
+        let args = [command, "--json", "--results-only"].map(str::to_owned);
+        let reply = cli::run(&args, None, root.path(), false, false);
+        assert_eq!(reply.exit, 0);
+        fixture(&reply.stdout)
+    };
+
+    assert_eq!(diagnostics("devices"), json!({"devices": []}));
     assert_eq!(
-        fixture(&doctor.stdout)["result"],
-        json!({"macos_version":"not applicable", "bluetooth_framework_available":false, "paired_p21_count":0})
+        diagnostics("doctor"),
+        json!({
+            "macos_version": "not applicable", "rfcomm_devices": [], "paired_p21_count": 0,
+            "bluetooth_framework_available": crate::transport::adapter_available(),
+        })
     );
-    let devices = run(&["devices".into()], None);
-    assert_eq!(devices.exit, 0);
-    assert_eq!(fixture(&devices.stdout)["result"], json!({"devices":[]}));
-    let live = run(&["status".into(), "--yes".into()], None);
-    assert_eq!(live.exit, 3);
-    assert_eq!(fixture(&live.stdout)["error"]["code"], "unsupported_target");
+
+    symlink(tty, &default).unwrap();
+    let listed = diagnostics("devices");
+    let nodes = listed["devices"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["path"], json!(default));
+    assert_eq!(nodes[0]["name"], "RFCOMM serial");
+    assert_eq!(
+        nodes[0]["id"],
+        &crate::contract::sha256(default.as_os_str().as_encoded_bytes())[..8]
+    );
+    assert_eq!(nodes[0]["usable"], true);
+
+    std::fs::write(&other, []).unwrap();
+    std::fs::write(root.path().join("unrelated"), []).unwrap();
+    symlink(root.path().join("missing"), root.path().join("rfcomm3")).unwrap();
+    let listed = diagnostics("devices");
+    let nodes = listed["devices"].as_array().unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0]["path"], json!(default));
+    assert_eq!(nodes[1]["path"], json!(other));
+    assert_eq!(nodes[1]["usable"], false);
+    let doctor = diagnostics("doctor");
+    assert_eq!(doctor["rfcomm_devices"], listed["devices"]);
+    assert_eq!(doctor["paired_p21_count"], 1);
+}
+
+#[test]
+fn missing_default_tty_explains_setup_without_selecting_another_node() {
+    let root = tempfile::tempdir().unwrap();
+    let (_master, _slave, tty) = pseudo_terminal();
+    symlink(tty, root.path().join("rfcomm1")).unwrap();
+    let args = ["status", "--yes", "--json"].map(str::to_owned);
+    let reply = cli::run(&args, None, root.path(), false, false);
+    assert_eq!(reply.exit, 6);
+    assert_eq!(
+        fixture(&reply.stdout),
+        json!({
+            "ok": false, "operation": "p21.status",
+            "error": {
+                "code": "device_not_found", "message": "The default RFCOMM device /dev/rfcomm0 is missing.",
+                "hint": "Pair the P21 with bluetoothctl, then run: sudo rfcomm bind 0 <P21_ADDRESS> 1",
+                "retryable": false, "job_may_have_printed": false,
+            },
+        })
+    );
+}
+
+#[test]
+fn explicit_path_overrides_environment_which_overrides_default() {
+    let root = tempfile::tempdir().unwrap();
+    let default = root.path().join("rfcomm0");
+    let missing = root.path().join("rfcomm1");
+    let (_master, _slave, tty) = pseudo_terminal();
+    let args = ["battery", "--yes", "--ack-timeout", "0.05"].map(str::to_owned);
+    std::fs::write(default, []).unwrap();
+    let run_args = |args: &[String], env_device| {
+        let reply = cli::run(args, env_device, root.path(), false, false);
+        fixture(&reply.stdout)["error"]["code"].clone()
+    };
+    assert_eq!(run_args(&args, Some(&tty)), "reply_timeout");
+    let with_flag = [args.as_slice(), &["--device".into(), tty.clone()]].concat();
+    assert_eq!(run_args(&with_flag, missing.to_str()), "reply_timeout");
+    let with_invalid_flag = [args.as_slice(), &["--device".into(), "rfcomm0".into()]].concat();
+    assert_eq!(run_args(&with_invalid_flag, Some(&tty)), "invalid_request");
+    assert_eq!(run_args(&args, None), "transport_open_failed");
 }
 
 #[test]

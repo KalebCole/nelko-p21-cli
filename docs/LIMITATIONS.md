@@ -2,9 +2,13 @@
 
 ## Platform support
 
-v0.0.4 supports macOS 13 or later with Swift and Linux with Rust. Windows is unsupported. macOS uses native IOBluetooth. On Linux, direct RFCOMM needs a printer known to BlueZ, a Bluetooth adapter with kernel RFCOMM support, and permission to open the socket. Discovery combines `bluetoothctl devices` and `bluetoothctl devices Connected`. An unbonded printer can disappear from BlueZ after disconnecting; rediscover it in system Bluetooth settings if needed. To use a tty, bind channel 1 with `rfcomm bind` and pass `--device /dev/rfcomm0` with `--yes`. Binding may require administrator privileges; opening the tty requires read and write access. See the [Linux quick start](../README.md#linux) for build and binding instructions.
+v0.0.4 supports macOS 13 or later with Swift and Linux with Rust. Windows is unsupported. macOS uses native IOBluetooth.
 
-`doctor` checks for a kernel adapter on Linux and counts the same candidates as `devices` in `paired_p21_count`. It does not test whether the adapter is powered or prove that a connection will work. No adapter or no discovery utility can mean an empty `devices` result. The Linux stream uses a conservative fixed write size; the `mtu` field reports this size rather than a negotiated value.
+### Linux setup
+
+Pair the P21 with `bluetoothctl`, then run `sudo rfcomm bind 0 <P21_ADDRESS> 1` with the printer address substituted privately. Give your account read and write access to `/dev/rfcomm0`. Run `nelko-p21 status --yes --json` or `nelko-p21 print --png label.png --yes --json` without `--device`. If the OS removes the binding, run the bind command again. See the [Linux quick start](../README.md#linux) for build instructions.
+
+`devices` and `doctor` report numbered RFCOMM nodes and check access without opening them. `doctor` also checks for a kernel Bluetooth adapter and counts usable ttys in `paired_p21_count`. These checks do not prove that the adapter is powered, that the tty is bound to a P21, or that a connection will work. The `mtu` field on Linux reports the fixed write size instead of a negotiated value.
 
 Swift uses CoreText for text, while Linux uses a built-in ASCII bitmap font. Linux displays a replacement glyph for unsupported characters. The same text may fit or look different depending on the platform. For matching job bytes, use a static PNG with exact black and white pixels. Linux thresholds PNG sample values after compositing onto white; Swift also applies system color management. Color profiles and borderline colors may therefore affect the bitmap differently. The shared fixtures check exact monochrome pixels and an RGBA PNG with transparency and threshold cases.
 
@@ -26,4 +30,4 @@ Swift uses CoreText for text, while Linux uses a built-in ASCII bitmap font. Lin
 - The binary has no distribution signature or Apple notarization. First-run macOS Bluetooth permission (TCC) behavior for the CLI is unverified in CI. A one-time Bluetooth permission prompt or pairing step in macOS may be required.
 - Reconnect after a power cycle has no proven automation beyond the ACL wait and bounded retry for `0xe00002bc`.
 - `config` can set auto-off and beep, then verify the requested values by reading them back. Persistence across a power cycle is unverified. There are no firmware or reset commands.
-- Linux discovery and printing through the direct RFCOMM socket without `rfcomm bind` still need a hardware retest. Automated tests cover discovery with simulated BlueZ listings and the tty exchange with a pseudo-terminal. See the [live acceptance checklist](live-acceptance.md).
+- The v0.0.4 default tty path and diagnostics are tested with temporary device directories and pseudo-terminals. Full [live acceptance](live-acceptance.md) is pending.

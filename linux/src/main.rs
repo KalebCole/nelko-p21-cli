@@ -10,6 +10,7 @@ mod transport;
 mod shared_tests;
 
 use std::io::{self, IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -21,6 +22,7 @@ fn main() -> ExitCode {
     let reply = cli::run(
         &args,
         env_device.as_deref(),
+        Path::new("/dev"),
         io::stdout().is_terminal(),
         io::stderr().is_terminal(),
     );

@@ -44,6 +44,34 @@
   },
   {
     "args": [
+      "devices",
+      "--dry-run",
+      "--json"
+    ],
+    "exit": 0,
+    "json": {
+      "dry_run": true,
+      "ok": true,
+      "operation": "p21.devices",
+      "result": {
+        "action": "list_paired_candidates",
+        "state": "planned"
+      },
+      "warnings": []
+    },
+    "linux_json": {
+      "dry_run": true,
+      "ok": true,
+      "operation": "p21.devices",
+      "result": {
+        "action": "list_rfcomm_devices",
+        "state": "planned"
+      },
+      "warnings": []
+    }
+  },
+  {
+    "args": [
       "status",
       "--results-only",
       "--ack-timeout",

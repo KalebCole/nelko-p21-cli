@@ -29,10 +29,13 @@
       "operation": "p21.schema"
     },
     {
-      "description": "List matching P21 devices without connecting.",
+      "description": "List paired P21 devices on macOS or bound RFCOMM ttys on Linux without connecting.",
       "flags": [],
       "name": "devices",
-      "operation": "p21.devices"
+      "operation": "p21.devices",
+      "result_fields": {
+        "devices": "Device names and opaque IDs. On Linux, entries also include path and usable (character device with read and write access)."
+      }
     },
     {
       "description": "Read decoded printer and roll status, plus legacy battery bytes.",
@@ -46,15 +49,15 @@
           "value": null
         },
         {
-          "description": "Select a Bluetooth device, or an absolute tty path on Linux. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Set the Bluetooth open retry window and the Linux socket connect deadline (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
           ],
@@ -113,15 +116,15 @@
           "value": null
         },
         {
-          "description": "Select a Bluetooth device, or an absolute tty path on Linux. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Set the Bluetooth open retry window and the Linux socket connect deadline (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
           ],
@@ -157,15 +160,15 @@
           "value": null
         },
         {
-          "description": "Select a Bluetooth device, or an absolute tty path on Linux. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Set the Bluetooth open retry window and the Linux socket connect deadline (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
           ],
@@ -298,15 +301,15 @@
           "value": null
         },
         {
-          "description": "Select a Bluetooth device, or an absolute tty path on Linux. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Set the Bluetooth open retry window and the Linux socket connect deadline (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
           ],
@@ -353,15 +356,15 @@
           "value": null
         },
         {
-          "description": "Select a Bluetooth device, or an absolute tty path on Linux. Overrides NELKO_P21_DEVICE.",
+          "description": "Select by name, ID, or address on macOS, or by absolute tty path on Linux. Overrides NELKO_P21_DEVICE. Linux defaults to /dev/rfcomm0.",
           "names": [
             "--device"
           ],
           "repeatable": false,
-          "value": "NAME_OR_ID_OR_ADDRESS"
+          "value": "SELECTOR"
         },
         {
-          "description": "Set the Bluetooth open retry window and the Linux socket connect deadline (0.05 to 60 s). Default: 5.",
+          "description": "Set the Bluetooth open retry window (0.05 to 60 s). Default: 5.",
           "names": [
             "--acl-timeout"
           ],
@@ -396,7 +399,8 @@
       "result_fields": {
         "bluetooth_framework_available": "Whether the Bluetooth backend is available. On Linux, a kernel adapter is present.",
         "macos_version": "macOS version, or not applicable on Linux.",
-        "paired_p21_count": "P21 candidate count: paired on macOS, known or connected on Linux."
+        "paired_p21_count": "Count of paired P21 candidates on macOS, or usable RFCOMM ttys on Linux.",
+        "rfcomm_devices": "Linux only: same list as devices, including /dev/rfcomm0 if present."
       }
     }
   ],
@@ -410,12 +414,13 @@
     {
       "code": "unsupported_target",
       "exit_code": 3,
-      "hint": "Use a supported platform and select a device named P21 or Nelko."
+      "hint": "Use a supported platform and select a paired device named P21 or Nelko."
     },
     {
       "code": "device_not_found",
       "exit_code": 6,
-      "hint": "Check that the printer appears in your system Bluetooth settings, then run devices and check --device."
+      "hint": "Pair the P21 in your system Bluetooth settings and check --device.",
+      "linux_hint": "Pair the P21 with bluetoothctl, then run: sudo rfcomm bind 0 <P21_ADDRESS> 1"
     },
     {
       "code": "device_ambiguous",

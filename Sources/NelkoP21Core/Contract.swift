@@ -102,8 +102,8 @@ public enum ErrorCode: String, CaseIterable {
     public var hint: String {
         switch self {
         case .invalidRequest: return "Run the command with --help and check the input."
-        case .unsupportedTarget: return "Use a supported platform and select a device named P21 or Nelko."
-        case .deviceNotFound: return "Check that the printer appears in your system Bluetooth settings, then run devices and check --device."
+        case .unsupportedTarget: return "Use a supported platform and select a paired device named P21 or Nelko."
+        case .deviceNotFound: return "Pair the P21 in your system Bluetooth settings and check --device."
         case .deviceAmbiguous: return "Run devices and use --device with one opaque id."
         case .confirmationRequired: return "Review the request with --dry-run, then pass --yes to run it."
         case .outputConflict: return "Choose a new output file in a writable directory."

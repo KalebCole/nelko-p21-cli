@@ -1,2 +1,0 @@
-Device @1@ P21 Bonded
-Device @4@ Keyboard

@@ -182,13 +182,23 @@ impl<'a> Invocation<'a> {
         Ok(Duration::from_secs_f64(number))
     }
 
-    fn connection<'b>(&'b self, env_device: Option<&'b str>) -> Result<Connection<'b>> {
+    fn connection<'b>(
+        &'b self,
+        env_device: Option<&'b str>,
+        tty_root: &'b Path,
+    ) -> Result<Connection<'b>> {
         let selector = self.value("--device");
-        if selector == Some("") {
-            return Err(Failure::invalid("--device cannot be empty."));
+        let path = selector
+            .or(env_device.filter(|s| !s.is_empty()))
+            .map(Path::new);
+        if path.is_some_and(|p| !p.is_absolute()) {
+            return Err(Failure::invalid(
+                "On Linux, --device and NELKO_P21_DEVICE require an absolute tty path.",
+            ));
         }
         Ok(Connection {
-            selector: selector.or(env_device.filter(|s| !s.is_empty())),
+            path,
+            tty_root,
             confirmed: self.has("--yes"),
             open_timeout: self.seconds("--acl-timeout", 5.0)?,
             timing: Timing {
@@ -198,7 +208,7 @@ impl<'a> Invocation<'a> {
         })
     }
 
-    fn run(&self, env_device: Option<&str>, dry: bool) -> Result<Outcome> {
+    fn run(&self, env_device: Option<&str>, tty_root: &Path, dry: bool) -> Result<Outcome> {
         let command = self
             .command
             .map(|c| string(&c["name"]))
@@ -213,23 +223,14 @@ impl<'a> Invocation<'a> {
                 format!("CLI schema {VERSION}. Run schema --json for the full contract."),
             )),
             "devices" if dry => Ok(Outcome::plan(
-                "list_paired_candidates",
-                "Would list known P21 candidates.",
+                "list_rfcomm_devices",
+                "Would list bound RFCOMM devices.",
             )),
             "devices" => {
-                let devices = transport::candidates();
-                let human = if devices.is_empty() {
-                    "No known P21 candidates.".into()
-                } else {
-                    devices
-                        .iter()
-                        .map(transport::Device::description)
-                        .collect::<Vec<_>>()
-                        .join("\n")
-                };
+                let devices = transport::serial_nodes(tty_root);
                 Ok(Outcome::new(
-                    json!({"devices": devices.iter().map(transport::Device::fields).collect::<Vec<_>>()}),
-                    human,
+                    json!({"devices": devices.iter().map(transport::SerialNode::fields).collect::<Vec<_>>()}),
+                    describe_nodes(&devices),
                 ))
             }
             "doctor" if dry => Ok(Outcome::plan(
@@ -238,11 +239,8 @@ impl<'a> Invocation<'a> {
             )),
             "doctor" => {
                 let available = transport::adapter_available();
-                let count = if available {
-                    transport::candidates().len()
-                } else {
-                    0
-                };
+                let devices = transport::serial_nodes(tty_root);
+                let count = devices.iter().filter(|device| device.usable).count();
                 let release =
                     std::fs::read_to_string("/proc/sys/kernel/osrelease").unwrap_or_default();
                 let availability = if available {
@@ -251,8 +249,10 @@ impl<'a> Invocation<'a> {
                     "unavailable"
                 };
                 Ok(Outcome::new(json!({
-                    "macos_version":"not applicable", "bluetooth_framework_available":available, "paired_p21_count":count,
-                }), format!("Linux {}; Bluetooth transport {availability}; known P21 candidates: {count}.", release.trim())))
+                    "macos_version": "not applicable", "bluetooth_framework_available": available,
+                    "paired_p21_count": count,
+                    "rfcomm_devices": devices.iter().map(transport::SerialNode::fields).collect::<Vec<_>>(),
+                }), format!("Linux {}; Bluetooth adapter {availability}; usable RFCOMM devices: {count}.\n{}", release.trim(), describe_nodes(&devices))))
             }
             "preview" | "encode" => {
                 let label = self.label()?;
@@ -289,7 +289,7 @@ impl<'a> Invocation<'a> {
                 }
             }
             "status" => {
-                let connection = self.connection(env_device)?;
+                let connection = self.connection(env_device, tty_root)?;
                 if dry {
                     return Ok(Outcome::plan(
                         "query_readiness_and_battery",
@@ -309,7 +309,7 @@ impl<'a> Invocation<'a> {
                 Ok(outcome)
             }
             "battery" => {
-                let connection = self.connection(env_device)?;
+                let connection = self.connection(env_device, tty_root)?;
                 if dry {
                     return Ok(Outcome::plan(
                         "query_battery",
@@ -328,7 +328,7 @@ impl<'a> Invocation<'a> {
             }
             "config" => {
                 let settings = self.settings()?;
-                let connection = self.connection(env_device)?;
+                let connection = self.connection(env_device, tty_root)?;
                 if dry {
                     let commands: Vec<_> = settings
                         .writes()
@@ -362,7 +362,7 @@ impl<'a> Invocation<'a> {
             }
             "print" => {
                 let label = self.label()?;
-                let connection = self.connection(env_device)?;
+                let connection = self.connection(env_device, tty_root)?;
                 let job = Job::new(label.render()?);
                 if dry {
                     let mut fields = job.fields();
@@ -398,7 +398,7 @@ impl<'a> Invocation<'a> {
                 batch(
                     &self.path("--file")?,
                     maximum,
-                    self.connection(env_device)?,
+                    self.connection(env_device, tty_root)?,
                     dry,
                 )
             }
@@ -408,7 +408,8 @@ impl<'a> Invocation<'a> {
 }
 
 struct Connection<'a> {
-    selector: Option<&'a str>,
+    path: Option<&'a Path>,
+    tty_root: &'a Path,
     confirmed: bool,
     open_timeout: Duration,
     timing: Timing,
@@ -416,8 +417,19 @@ struct Connection<'a> {
 
 impl Connection<'_> {
     fn open(&self) -> Result<(transport::Device, transport::Stream)> {
-        transport::connect(self.selector, self.confirmed, self.open_timeout)
+        transport::connect(self.tty_root, self.path, self.confirmed, self.open_timeout)
     }
+}
+
+fn describe_nodes(devices: &[transport::SerialNode]) -> String {
+    if devices.is_empty() {
+        return "No bound RFCOMM devices.".into();
+    }
+    devices
+        .iter()
+        .map(transport::SerialNode::description)
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn batch(path: &Path, maximum: usize, connection: Connection<'_>, dry: bool) -> Result<Outcome> {
@@ -554,6 +566,7 @@ fn tsv(value: &str) -> String {
 pub fn run(
     args: &[String],
     env_device: Option<&str>,
+    tty_root: &Path,
     stdout_terminal: bool,
     stderr_terminal: bool,
 ) -> Reply {
@@ -580,7 +593,7 @@ pub fn run(
                 let help = help(invocation.command);
                 Ok(Outcome::new(json!({"help":help}), help))
             } else {
-                invocation.run(env_device, dry)
+                invocation.run(env_device, tty_root, dry)
             }
         }),
     };

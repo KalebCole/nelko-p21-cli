@@ -1,2 +1,0 @@
-Device @2@ p21 unbonded
-Device @3@ Nelko Connected
