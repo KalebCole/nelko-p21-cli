@@ -79,6 +79,16 @@ final class QueryCLITests: XCTestCase {
         XCTAssertEqual(fake.session.closeCount, 2)
     }
 
+    func testBatteryJSONRejectsInvalidChargingFlagWithoutReportingPercent() throws {
+        let fake = FakeTransport()
+        fake.session.replies = [textReply("BATTERY ", [0x57, 2])]
+        let reply = fake.cli.run(["battery", "--yes", "--json"])
+        let error = try assertFailure(reply, .replyMalformed, exit: 6, mayHavePrinted: false)
+        XCTAssertEqual(error["retryable"] as? Bool, false)
+        XCTAssertNil(try jsonObject(reply)["result"])
+        XCTAssertEqual(fake.session.closeCount, 1)
+    }
+
     func testConfigJSONAndSettingsRoundTripOnOneSession() throws {
         let fake = FakeTransport()
         fake.session.replies = [textReply("CONFIG ", configBytes(timer: 1, beep: 0))]

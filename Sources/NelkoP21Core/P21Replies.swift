@@ -163,6 +163,9 @@ enum P21Reply {
         guard high <= 9, low <= 9 else {
             throw OperationFailure(.replyInvalidBCD, "BATTERY returned a charge level outside the BCD range.")
         }
+        guard bytes[1] <= 1 else {
+            throw OperationFailure(.replyMalformed, "BATTERY returned an invalid charging flag.")
+        }
         return P21Battery(percent: high * 10 + low, charging: bytes[1] == 1)
     }
 

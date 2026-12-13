@@ -38,13 +38,11 @@ final class ReplyTests: XCTestCase {
         XCTAssertNil(unknownTimer.autoOffMinutes)
     }
 
-    func testBatteryDecodesBCDAndChargingAndRejectsMalformedReplies() throws {
+    func testBatteryDecodesBCDAndRejectsMalformedReplies() throws {
         let charging = try P21Reply.battery(textReply("bAtTeRy ", [0x99, 1]))
         XCTAssertEqual(charging.percent, 99)
-        XCTAssertTrue(charging.charging)
         let idle = try P21Reply.battery(textReply("BATTERY ", [0x57, 0]))
         XCTAssertEqual(idle.percent, 57)
-        XCTAssertFalse(idle.charging)
         for invalid in [UInt8(0xab), 0xa9, 0x9b] {
             assertError(.replyInvalidBCD) { try P21Reply.battery(textReply("BATTERY ", [invalid, 0])) }
         }
@@ -52,6 +50,14 @@ final class ReplyTests: XCTestCase {
         assertError(.replyWrongLength) { try P21Reply.battery(textReply("BATTERY ", [0x57])) }
         assertError(.replyWrongLength) { try P21Reply.battery(textReply("BATTERY ", [0x57, 0, 0])) }
         assertError(.replyMalformed) { try P21Reply.battery(textReply("BATTERY ", [0x57, 0], terminator: [13])) }
+    }
+
+    func testBatteryChargingFlagAcceptsZeroAndOneOnly() throws {
+        XCTAssertFalse(try P21Reply.battery(textReply("BATTERY ", [0x99, 0])).charging)
+        XCTAssertTrue(try P21Reply.battery(textReply("BATTERY ", [0x99, 1])).charging)
+        for invalid in [UInt8(2), 0xff] {
+            assertError(.replyMalformed) { try P21Reply.battery(textReply("BATTERY ", [0x99, invalid])) }
+        }
     }
 
     func testStatusDecodesEveryKnownValueAndPreservesUnknown() throws {
