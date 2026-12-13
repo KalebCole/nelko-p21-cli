@@ -1,16 +1,20 @@
-# nelko-p21-cli
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg">
+    <img alt="nelko-p21: a JSON-first command line for the Nelko P21 thermal label printer. A label reading Equipment and Shelf 3 feeds out from under a terminal showing a print command and its acknowledged JSON result." src="docs/assets/hero-light.svg" width="100%">
+  </picture>
+</p>
 
-`nelko-p21` prepares and submits 14 × 40 mm labels to one paired Nelko P21 on macOS. A successful submission means the printer returned an acknowledgement. It does not confirm paper output.
+`nelko-p21` prepares and submits 14 × 40 mm labels to one paired Nelko P21 on macOS. Every command speaks a stable JSON envelope, every failure says whether the job may have printed, and nothing opens Bluetooth unless you say `--yes`.
 
-## Platform support
+A successful submission means the printer returned an acknowledgement. It does not confirm paper output.
 
-v0.0.1 supports macOS 13 or later only. Bluetooth access goes through the `Transport` and `Session` protocols in `NelkoP21Core`. The only backend is the macOS IOBluetooth adapter in `NelkoP21Bluetooth`. Linux and Windows backends are not implemented and would plug in behind the same protocols.
+[Quick start](#quick-start) · [For agents](#for-agents) · [Commands](#commands) · [Exit codes](#exit-codes) · [Architecture](#architecture-and-platform-support) · [Limitations](#limitations)
 
-Rendering uses Apple's CoreGraphics, CoreText, and ImageIO. A port also needs a renderer that works without those frameworks.
+## Quick start
 
-## Build and install
-
-Use macOS 13 or later and Swift 5.9 or later. From a checkout:
+Use macOS 13 or later and Swift 5.9 or later. The package has no third-party dependencies.
 
 ```sh
 swift build -c release
@@ -19,11 +23,9 @@ mkdir -p "$HOME/.local/bin"
 install -m 755 .build/release/nelko-p21 "$HOME/.local/bin/nelko-p21"
 ```
 
-Add `$HOME/.local/bin` to your `PATH` to run `nelko-p21` directly. The package has no third-party dependencies.
+Add `$HOME/.local/bin` to your `PATH` to run `nelko-p21` directly.
 
-## Quick start
-
-These commands do not connect to Bluetooth:
+These three commands never touch Bluetooth. Start here:
 
 ```sh
 nelko-p21 print --text "Equipment" --text "Shelf 3" --dry-run --json
@@ -31,7 +33,79 @@ nelko-p21 preview --text "Shelf 3" --out shelf-preview.png
 nelko-p21 encode --png shelf-preview.png --out shelf.p21 --json
 ```
 
-Pair your P21 once in macOS Bluetooth settings before using it. Use `nelko-p21 devices` to find its name and opaque ID. `status`, `print`, and `print-batch` require `--yes` to connect. See the [live acceptance checklist](docs/live-acceptance.md) for a first hardware run.
+When you are ready for hardware, pair the P21 once in macOS Bluetooth settings. Run `nelko-p21 devices` to see its name and opaque ID, then follow the [live acceptance checklist](docs/live-acceptance.md) for a first run.
+
+## For agents
+
+Output is JSON by default whenever stdout is not a terminal. Add `--json` to force it, or `--plain` for sorted TSV. Failures use the same envelope, so a caller can always parse stdout and branch on `error.code`.
+
+**Plan first.** `--dry-run` renders and encodes exactly the bytes a real submission would send, then reports them.
+
+```json
+{
+  "dry_run": true,
+  "ok": true,
+  "operation": "p21.print",
+  "result": {
+    "job_bytes": 3515,
+    "sha256": "<job SHA-256>",
+    "state": "planned"
+  },
+  "warnings": []
+}
+```
+
+**Then commit.** Add `--yes` to open Bluetooth and submit.
+
+```json
+{
+  "dry_run": false,
+  "ok": true,
+  "operation": "p21.print",
+  "result": {
+    "ack_bytes": 16,
+    "ack_hex": "<16 bytes, hex>",
+    "device": {
+      "id": "<opaque ID>",
+      "name": "P21"
+    },
+    "job_bytes": 3515,
+    "printer_acknowledged": true,
+    "sha256": "<job SHA-256>",
+    "state": "acknowledged"
+  },
+  "warnings": []
+}
+```
+
+**Read the failure.** Every error carries `code`, `message`, `hint`, `retryable`, and `job_may_have_printed`.
+
+```json
+{
+  "error": {
+    "code": "ack_timeout",
+    "hint": "Inspect the printer for possible output before resubmitting.",
+    "job_may_have_printed": true,
+    "message": "No acknowledgement bytes arrived after the job write.",
+    "retryable": false
+  },
+  "ok": false,
+  "operation": "p21.print"
+}
+```
+
+The examples are pretty-printed. The CLI writes one compact line with sorted keys.
+
+### Guardrails
+
+- **`--yes`**: `status`, `print`, and `print-batch` refuse to open Bluetooth without it. The refusal is `confirmation_required`, exit 4.
+- **`--dry-run`**: describes the action without opening Bluetooth or writing files. Local validation can still fail.
+- **`--no-input`**: never prompts. This is already the default.
+- **`job_may_have_printed`**: true when a job write was attempted and the outcome is uncertain. Look at the printer before you act.
+- **`retryable`**: true only when a manual retry is reasonable after you fix a pre-job condition. Never true once a job may have printed.
+- **No resend**: the CLI never automatically resends a job.
+
+For machine-readable metadata, run `nelko-p21 schema --json --results-only`. It lists every command, flag, limit, error, and exit code.
 
 ## Commands
 
@@ -39,16 +113,108 @@ Pair your P21 once in macOS Bluetooth settings before using it. Use `nelko-p21 d
 | --- | --- |
 | `version` | CLI version |
 | `schema` | Machine-readable command, flag, and error catalog |
-| `devices` | Paired P21 candidates by name and opaque ID |
+| `devices` | Paired P21 candidates by name and opaque ID. No scan, no connection |
 | `status` | RFCOMM readiness and raw battery response |
 | `preview` | Local 284 × 96 monochrome PNG |
 | `encode` | Local P21 job file, byte count, and SHA-256 |
 | `print` | One job submission and its acknowledgement |
 | `print-batch` | Acknowledgements for a bounded NDJSON batch, stopping at the first failure |
-| `doctor` | Local macOS version, Bluetooth transport availability, and paired P21 count |
+| `doctor` | Local macOS version, Bluetooth transport availability, and paired P21 count. No connection |
 
-Run `nelko-p21 COMMAND --help` for options. Use `--json` for the stable envelope or `--plain` for TSV. JSON is the default when stdout is not a terminal. Exit 0 means success; exits 2 through 9 distinguish input, unsupported target, policy, local output, transport, readiness, uncertain job outcome, and internal errors. Check the [CLI contract](docs/cli-contract.md) before handling failures. The CLI never automatically resends a job.
+Global options work before or after the command:
 
-Bluetooth addresses are accepted only as selectors. CLI output identifies printers by name and opaque ID. The [privacy guard](scripts/check-no-hardware-address.sh) checks tracked files without echoing any match.
+| Option | Behavior |
+| --- | --- |
+| `-j`, `--json` | One JSON document on stdout, including on failure |
+| `-p`, `--plain` | TSV on stdout without color. Mutually exclusive with `--json` |
+| `-n`, `--dry-run` | Describe the operation without opening Bluetooth or writing files |
+| `--results-only` | With JSON, return only the result object on success. Failure envelopes are unchanged |
+| `--no-input` | Never prompt |
+| `--color auto\|always\|never` | ANSI color in human mode only |
+| `-h`, `--help` | Show help. `nelko-p21 help COMMAND` works too |
 
-See the [protocol notes](docs/protocol.md), [limitations](docs/LIMITATIONS.md), and [Wayfinder map](https://github.com/KalebCole/nelko-p21-cli/issues/15) for scope and evidence.
+Options that belong to specific commands:
+
+| Option | Used by, and what it does |
+| --- | --- |
+| `--text LINE` | `preview`, `encode`, `print`. Repeat 1 to 8 times. Exclusive with `--png` |
+| `--png FILE` | `preview`, `encode`, `print`. Static PNG. Exclusive with `--text` |
+| `--out FILE` | `preview`, `encode`. A new path. Existing files are never overwritten |
+| `--file FILE` | `print-batch`. NDJSON batch input |
+| `--max-count COUNT` | `print-batch`. 1 to 500, default 50 |
+| `--yes` | `status`, `print`, `print-batch`. Authorizes opening Bluetooth for this run |
+| `--device SELECTOR` | `status`, `print`, `print-batch`. Exact name, opaque ID, or address (input only). Overrides `NELKO_P21_DEVICE` |
+| `--acl-timeout SECONDS` | `status`, `print`, `print-batch`. Wait for a busy transport to clear. Default 5 |
+| `--ack-timeout SECONDS` | `print`, `print-batch`. Wait for the first acknowledgement byte. Default 3 |
+| `--ready-timeout SECONDS` | `print-batch`. Readiness polling budget between jobs. Default 15 |
+
+Timeouts accept 0.05 to 60 seconds.
+
+### Label input
+
+`preview`, `encode`, and `print` take exactly one input:
+
+- `--text LINE`, repeated 1 to 8 times. Lines are centered in bold, sized to fit the label.
+- `--png FILE`, a static PNG up to 1 MiB and 284 × 96 pixels. It is thresholded to black and white and centered, never resized.
+
+`print-batch --file FILE` reads NDJSON with one object per line, such as `{"text":["First line","Second line"]}` or `{"png":"label.png"}`. The default limit is 50 jobs, and `--max-count` accepts 1 through 500. The whole batch is validated and encoded before Bluetooth opens. Details are in the [CLI contract](docs/cli-contract.md).
+
+## Exit codes
+
+| Exit | Meaning and error codes |
+| --- | --- |
+| 0 | Success |
+| 2 | Invalid invocation or input<br>`invalid_request` `png_invalid` |
+| 3 | Unsupported device or unavailable Bluetooth transport<br>`unsupported_target` |
+| 4 | Confirmation or policy refusal<br>`confirmation_required` |
+| 5 | Local render, encode, or output failure<br>`output_conflict` `render_failed` `encode_failed` |
+| 6 | Discovery, transport, or session failure before the job write<br>`device_not_found` `device_ambiguous` `transport_busy` `transport_open_failed` `transport_write_failed` |
+| 7 | Readiness gate failed before the job write<br>`not_ready` `readiness_timeout` |
+| 8 | Acknowledgement failure or an uncertain job write<br>`ack_timeout` `ack_invalid` `transport_write_failed` |
+| 9 | Internal error<br>`internal` |
+
+Exit 1 is reserved. A `transport_write_failed` exits 6 when it happens before the job write and 8 when it happens during it. In a batch, `error.details` reports `stopped_at`, `completed_count`, and `completed_jobs` so you can avoid repeating earlier labels.
+
+## Architecture and platform support
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg">
+    <img alt="Architecture: an agent or shell calls the nelko-p21 CLI, which uses NelkoP21Core. The core holds the OS-agnostic Transport and Session protocols and an Apple-only rendering seam. The IOBluetooth RFCOMM backend ships in v0.0.1 for macOS 13 or later; a Linux or Windows backend is a dashed future slot. The backend talks to the Nelko P21 over Bluetooth RFCOMM." src="docs/assets/architecture-light.svg" width="100%">
+  </picture>
+</p>
+
+*Flow: agent or shell, the CLI, `NelkoP21Core`, then the transport backend and the printer. Rendering happens inside the core.*
+
+**v0.0.1 supports macOS 13 or later only.** Bluetooth access goes through the `Transport` and `Session` protocols in `NelkoP21Core/P21Protocol.swift`. The only backend is the macOS IOBluetooth adapter in `NelkoP21Bluetooth`, which opens RFCOMM. Linux and Windows backends are not implemented. They would plug in behind the same protocols.
+
+Rendering is the remaining portability seam. `Raster.swift` uses CoreGraphics, CoreText, and ImageIO, so a port also needs a renderer that works without those frameworks, plus replacements for the Darwin file I/O and the CLI entry point.
+
+## Limitations
+
+The full list, with what was verified on hardware and what was not, lives in [docs/LIMITATIONS.md](docs/LIMITATIONS.md). The short version:
+
+- **Acknowledgement is not paper output.** The reply fields are undecoded. The CLI records software-observable results only.
+- **Printer conditions are unknown.** Paper-out, cover-open, jam, low-ribbon, and low-battery behavior is unexplored. Battery units are undecoded.
+- **One label size.** Only 14 × 40 mm is supported. Other sizes, densities, and directions are unproven.
+- **One printer at a time.** Several paired P21s are tested with fakes, not live.
+- **Unsigned binary.** There is no signature or notarization, and first-run Bluetooth permission behavior is unverified in CI.
+- **Live acceptance is pending.** This candidate was built and tested offline. The [checklist](docs/live-acceptance.md) covers the first hardware run.
+
+## Privacy
+
+Bluetooth addresses are accepted only as selectors. Output identifies printers by name and an opaque ID, and address-shaped strings are redacted. The [privacy guard](scripts/check-no-hardware-address.sh) checks every tracked file in CI without echoing a match.
+
+## Docs
+
+- [CLI contract](docs/cli-contract.md): flags, limits, JSON envelope, exit codes
+- [Protocol notes](docs/protocol.md): discovery, readiness, job framing, acknowledgement
+- [Live acceptance checklist](docs/live-acceptance.md)
+- [Live transport investigation](docs/live-transport-investigation.md)
+- [Layout calibration](docs/p21-layout-calibration-2026-09-14.md)
+- [Wayfinder map](https://github.com/KalebCole/nelko-p21-cli/issues/15)
+
+## License
+
+[MIT](LICENSE)
