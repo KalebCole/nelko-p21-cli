@@ -1,0 +1,143 @@
+use crate::contract::{Failure, Result};
+use crate::raster::{Bitmap, Job, PNG_LIMIT};
+use serde_json::Value;
+use std::fs::OpenOptions;
+use std::io::{self, Read, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Component, Path, PathBuf};
+
+pub enum Label {
+    Png(PathBuf),
+    Text(Vec<String>),
+}
+
+impl Label {
+    pub fn render(&self) -> Result<Bitmap> {
+        match self {
+            Self::Text(lines) => Bitmap::from_text(lines),
+            Self::Png(path) => {
+                Bitmap::from_png(&read_bounded(path, PNG_LIMIT, "png_invalid", "PNG")?)
+            }
+        }
+    }
+}
+
+pub fn valid_path(path: &str) -> bool {
+    !path.is_empty() && !path.contains('\0')
+}
+
+pub fn absolute(path: &Path) -> Result<PathBuf> {
+    let full = std::path::absolute(path)
+        .map_err(|_| Failure::invalid("Could not resolve the input or output path."))?;
+    let mut normalized = PathBuf::new();
+    for component in full.components() {
+        match component {
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other),
+        }
+    }
+    Ok(normalized)
+}
+
+fn read_bounded(path: &Path, limit: usize, code: &'static str, kind: &str) -> Result<Vec<u8>> {
+    let open_error = || Failure::new(code, format!("Could not open the {kind} file."));
+    let not_regular = || Failure::new(code, format!("The {kind} input must be a regular file."));
+    // Reject devices before opening: merely opening a bound tty can connect.
+    if !std::fs::metadata(path).map_err(|_| open_error())?.is_file() {
+        return Err(not_regular());
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC | libc::O_NOCTTY)
+        .open(path)
+        .map_err(|_| open_error())?;
+    let info = file.metadata().map_err(|_| not_regular())?;
+    if !info.is_file() {
+        return Err(not_regular());
+    }
+    let too_large = || Failure::new(code, format!("The {kind} file exceeds its byte limit."));
+    if info.len() > limit as u64 {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Failure::new(code, format!("Could not read the {kind} file.")))?;
+    if bytes.len() > limit {
+        return Err(too_large());
+    }
+    Ok(bytes)
+}
+
+pub fn write_new(path: &Path, bytes: &[u8], code: &'static str) -> Result<()> {
+    let failed = || Failure::new(code, "Could not write a new output file.");
+    let dir = path.parent().ok_or_else(failed)?;
+    let mut stage = tempfile::Builder::new()
+        .prefix(".nelko-p21-")
+        .tempfile_in(dir)
+        .map_err(|_| failed())?;
+    stage.write_all(bytes).map_err(|_| failed())?;
+    stage.persist_noclobber(path).map_err(|e| {
+        if e.error.kind() == io::ErrorKind::AlreadyExists {
+            Failure::new("output_conflict", "The output path already exists.")
+        } else {
+            failed()
+        }
+    })?;
+    Ok(())
+}
+
+pub fn prepare_batch(path: &Path, maximum: usize, index: &mut usize) -> Result<Vec<Job>> {
+    let data = read_bounded(path, 1_048_576, "invalid_request", "batch")?;
+    let input = std::str::from_utf8(&data)
+        .ok()
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| Failure::invalid("Expected a nonempty UTF-8 NDJSON batch file."))?;
+    let mut jobs = Vec::new();
+    for record in input.split_terminator('\n') {
+        *index = jobs.len() + 1;
+        if *index > maximum {
+            return Err(Failure::invalid(
+                "Batch exceeds the configured job count limit.",
+            ));
+        }
+        let wrong_object = || {
+            Failure::invalid(
+                "Each NDJSON line must be an object with exactly one png or text field.",
+            )
+        };
+        if record.len() > 16_384 {
+            return Err(wrong_object());
+        }
+        let value: Value = serde_json::from_str(record).map_err(|_| wrong_object())?;
+        let object = value
+            .as_object()
+            .filter(|o| o.len() == 1)
+            .ok_or_else(wrong_object)?;
+        let wrong_fields =
+            || Failure::invalid("Each NDJSON line needs a png path or an array of text lines.");
+        let label = if let Some(png) = object
+            .get("png")
+            .and_then(Value::as_str)
+            .filter(|s| valid_path(s))
+        {
+            Label::Png(path.with_file_name(png))
+        } else if let Some(lines) = object.get("text").and_then(Value::as_array) {
+            Label::Text(
+                lines
+                    .iter()
+                    .map(|line| line.as_str().map(str::to_owned).ok_or_else(wrong_fields))
+                    .collect::<Result<Vec<_>>>()?,
+            )
+        } else {
+            return Err(wrong_fields());
+        };
+        jobs.push(Job::new(label.render()?));
+    }
+    if jobs.is_empty() {
+        return Err(Failure::invalid("The batch has no requests."));
+    }
+    Ok(jobs)
+}

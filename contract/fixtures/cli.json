@@ -1,0 +1,266 @@
+[
+  {
+    "args": [
+      "status",
+      "--results-only"
+    ],
+    "exit": 4,
+    "json": {
+      "error": {
+        "code": "confirmation_required",
+        "hint": "Review the request with --dry-run, then pass --yes to run it.",
+        "job_may_have_printed": false,
+        "message": "Opening Bluetooth requires --yes.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.status"
+    }
+  },
+  {
+    "args": [
+      "battery",
+      "--results-only"
+    ],
+    "exit": 4,
+    "json": {
+      "error": {
+        "code": "confirmation_required",
+        "hint": "Review the request with --dry-run, then pass --yes to run it.",
+        "job_may_have_printed": false,
+        "message": "Opening Bluetooth requires --yes.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.battery"
+    }
+  },
+  {
+    "args": [
+      "config",
+      "--timeout",
+      "0",
+      "--results-only"
+    ],
+    "exit": 4,
+    "json": {
+      "error": {
+        "code": "confirmation_required",
+        "hint": "Review the request with --dry-run, then pass --yes to run it.",
+        "job_may_have_printed": false,
+        "message": "Opening Bluetooth requires --yes.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.config"
+    }
+  },
+  {
+    "args": [
+      "print",
+      "--text",
+      "Shared fixture",
+      "--results-only"
+    ],
+    "exit": 4,
+    "json": {
+      "error": {
+        "code": "confirmation_required",
+        "hint": "Review the request with --dry-run, then pass --yes to run it.",
+        "job_may_have_printed": false,
+        "message": "Opening Bluetooth requires --yes.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.print"
+    }
+  },
+  {
+    "args": [
+      "config",
+      "--dry-run",
+      "--timeout",
+      "16"
+    ],
+    "exit": 2,
+    "json": {
+      "error": {
+        "code": "invalid_request",
+        "hint": "Run the command with --help and check the input.",
+        "job_may_have_printed": false,
+        "message": "--timeout must be 0, 15, 30, or 60 minutes.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.config"
+    }
+  },
+  {
+    "args": [
+      "unknown",
+      "--json"
+    ],
+    "exit": 2,
+    "json": {
+      "error": {
+        "code": "invalid_request",
+        "hint": "Run the command with --help and check the input.",
+        "job_may_have_printed": false,
+        "message": "Unrecognized command, flag, or positional argument.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.cli"
+    }
+  },
+  {
+    "args": [
+      "-p",
+      "version",
+      "-j"
+    ],
+    "exit": 2,
+    "json": {
+      "error": {
+        "code": "invalid_request",
+        "hint": "Run the command with --help and check the input.",
+        "job_may_have_printed": false,
+        "message": "Choose either JSON or plain output.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.version"
+    }
+  },
+  {
+    "args": [
+      "-n",
+      "config",
+      "--beep",
+      "on",
+      "--timeout",
+      "60"
+    ],
+    "exit": 0,
+    "json": {
+      "dry_run": true,
+      "ok": true,
+      "operation": "p21.config",
+      "result": {
+        "action": "update_config",
+        "commands_hex": [
+          "54494d455220030d0a",
+          "4245455020010d0a",
+          "434f4e4649473f0d0a"
+        ],
+        "state": "planned"
+      },
+      "warnings": []
+    }
+  },
+  {
+    "args": [
+      "config",
+      "-n"
+    ],
+    "exit": 0,
+    "json": {
+      "dry_run": true,
+      "ok": true,
+      "operation": "p21.config",
+      "result": {
+        "action": "query_config",
+        "commands_hex": [
+          "434f4e4649473f0d0a"
+        ],
+        "state": "planned"
+      },
+      "warnings": []
+    }
+  },
+  {
+    "args": [
+      "print",
+      "--text",
+      "Shared fixture",
+      "--yes"
+    ],
+    "exit": 8,
+    "json": {
+      "error": {
+        "code": "ack_timeout",
+        "hint": "Inspect the printer for possible output before resubmitting.",
+        "job_may_have_printed": true,
+        "message": "No acknowledgement bytes arrived after the job write.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.print"
+    },
+    "replies": [
+      "00"
+    ]
+  },
+  {
+    "args": [
+      "print",
+      "--text",
+      "Shared fixture",
+      "--yes"
+    ],
+    "exit": 8,
+    "json": {
+      "error": {
+        "code": "ack_invalid",
+        "details": {
+          "received_bytes": 1,
+          "truncated": false
+        },
+        "hint": "Inspect the printer for possible output before resubmitting.",
+        "job_may_have_printed": true,
+        "message": "Expected a 16-byte acknowledgement.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.print"
+    },
+    "replies": [
+      "00",
+      "01"
+    ]
+  },
+  {
+    "args": [
+      "config",
+      "--beep",
+      "off",
+      "--yes"
+    ],
+    "exit": 6,
+    "json": {
+      "error": {
+        "code": "config_verification_failed",
+        "details": {
+          "config": {
+            "auto_off_code": 2,
+            "auto_off_minutes": 30,
+            "beep": true,
+            "dpi": 203,
+            "firmware_version": "4.2.4",
+            "hardware_version": "0.0.3"
+          },
+          "settings_may_have_changed": true
+        },
+        "hint": "Read config --yes to check the current settings before attempting another write.",
+        "job_may_have_printed": false,
+        "message": "CONFIG read-back did not confirm the beep setting.",
+        "retryable": false
+      },
+      "ok": false,
+      "operation": "p21.config"
+    },
+    "replies": [
+      "434f4e4649472000cb00000304020402010d0a"
+    ]
+  }
+]

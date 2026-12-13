@@ -14,7 +14,7 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(object["dry_run"] as? Bool, false)
         XCTAssertEqual(object["warnings"] as? [String], [])
         let version = try jsonObject(cli.run(["-j", "version", "--results-only"], stdoutIsTTY: true))
-        XCTAssertEqual(version["version"] as? String, "0.0.2")
+        XCTAssertEqual(version["version"] as? String, "0.0.3")
         XCTAssertEqual(Set(version.keys), ["version"])
         let failure = cli.run(["print", "--results-only", "-j"], stdoutIsTTY: true)
         _ = try assertFailure(failure, .invalidRequest, exit: 2, mayHavePrinted: false)
@@ -71,7 +71,7 @@ final class CLITests: XCTestCase {
 
     func testPlainOutputIsStableNoColorAndEscapesTabs() throws {
         let fake = FakeTransport()
-        XCTAssertEqual(fake.cli.run(["version", "-p", "--color", "always"], stdoutIsTTY: true).stdout, "version\t0.0.2\n")
+        XCTAssertEqual(fake.cli.run(["version", "-p", "--color", "always"], stdoutIsTTY: true).stdout, "version\t0.0.3\n")
         let url = URL(fileURLWithPath: "/tmp/example\tfile.p21")
         let output = fake.cli.run(["encode", "--text", "Hello", "--out", url.path, "-p", "-n"])
         let fields = output.stdout.split(separator: "\n").map(String.init)

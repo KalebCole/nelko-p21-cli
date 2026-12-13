@@ -26,6 +26,11 @@ if sys.argv[1:]:
 
 root = subprocess.check_output(["git", "rev-parse", "--show-toplevel"]).rstrip(b"\n")
 paths = subprocess.check_output(["git", "ls-files", "-z", "--cached"], cwd=root).split(b"\0")
+# Also catch local Linux sources and shared fixtures before they are staged.
+paths += subprocess.check_output(
+    ["git", "ls-files", "-z", "--others", "--exclude-standard", "--", "linux/", "contract/fixtures/"],
+    cwd=root,
+).split(b"\0")
 failed = False
 for path in dict.fromkeys(filter(None, paths)):
     p = Path(os.fsdecode(os.path.join(root, path)))
