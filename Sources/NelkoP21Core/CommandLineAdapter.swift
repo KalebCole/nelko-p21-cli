@@ -45,7 +45,7 @@ private struct Invocation {
         if value(.device) == "" { throw OperationFailure(.invalidRequest, "--device cannot be empty.") }
         let envValue = environment["NELKO_P21_DEVICE"].flatMap { $0.isEmpty ? nil : $0 }
         var timing = ProtocolTiming()
-        timing.aclTimeout = try seconds(.aclTimeout) ?? timing.aclTimeout
+        timing.openTimeout = try seconds(.aclTimeout) ?? timing.openTimeout
         timing.ackTimeout = try seconds(.ackTimeout) ?? timing.ackTimeout
         timing.readinessTimeout = try seconds(.readyTimeout) ?? timing.readinessTimeout
         return ConnectionOptions(selector: value(.device) ?? envValue, confirmed: has(.yes), timing: timing)

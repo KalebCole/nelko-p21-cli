@@ -21,7 +21,7 @@ Human output is the default in a terminal. It writes results to stdout and error
 | `version` | `version` contains the CLI version. |
 | `schema` | Describes the CLI. Select JSON for the complete catalog. |
 | `devices` | Lists name and ID for paired P21 candidates. No scan or connection. |
-| `doctor` | Reports macOS version, IOBluetooth availability, and paired P21 count. No connection or permission test. |
+| `doctor` | Reports macOS version, Bluetooth transport availability (`bluetooth_framework_available`), and paired P21 count. No connection or permission test. |
 | `status` | `--yes`, optional `--device` and `--acl-timeout`. Returns device, MTU, readiness and battery fields. An absent or unfamiliar reply is an observation with a warning; transport failures are errors. |
 | `preview` | `--text LINE` or `--png FILE`, plus `--out FILE`. Writes the monochrome landscape PNG and reports dimensions and PNG byte count. |
 | `encode` | Same input and output flags as preview. Writes the 3,515-byte job and reports its byte count and SHA-256. |
@@ -65,7 +65,7 @@ Real batch success reports `completed_count` and `jobs` with each acknowledgemen
 | --- | --- | --- |
 | 0 | Success | |
 | 2 | Invalid invocation or input | `invalid_request`, `png_invalid` |
-| 3 | Unsupported device or unavailable native platform framework | `unsupported_target` |
+| 3 | Unsupported device or unavailable Bluetooth transport | `unsupported_target` |
 | 4 | Confirmation or policy refusal | `confirmation_required` |
 | 5 | Local render, encode, or output failure | `output_conflict`, `render_failed`, `encode_failed` |
 | 6 | Discovery, transport, or session failure before the current job write | `device_not_found`, `device_ambiguous`, `transport_busy`, `transport_open_failed`, `transport_write_failed` before the job write |

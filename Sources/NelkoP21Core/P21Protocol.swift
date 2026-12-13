@@ -30,10 +30,12 @@ public struct Device {
 }
 
 public enum TransportFailure: Error {
+    // Adapters translate a transient native open failure to .busy.
     case busy, open, write
 }
 
 public struct ResponseWindow {
+    /// Monotonic deadline on the ProcessInfo.systemUptime clock.
     public let deadline: TimeInterval
     public let trailingGrace: TimeInterval
     public let byteLimit: Int
@@ -50,6 +52,7 @@ public struct Response {
 }
 
 public protocol Session: AnyObject {
+    /// Maximum bytes accepted by one write, or zero when the session is unavailable.
     var mtu: Int { get }
     func write(_ data: Data) throws
     func readResponse(deadline: ResponseWindow) -> Response
@@ -57,16 +60,23 @@ public protocol Session: AnyObject {
 }
 
 public protocol Transport: AnyObject {
-    var frameworkAvailable: Bool { get }
+    /// Whether this backend is available; does not open a connection.
+    var isAvailable: Bool { get }
     func pairedDevices() -> [Device]
-    func isACLConnected(_ target: Device) -> Bool
+    /// Reports a temporary backend condition that must clear before attempting an open.
+    /// This check does not connect to the target.
+    func isOpenBlocked(_ target: Device) -> Bool
     func open(_ target: Device) throws -> any Session
+}
+
+public extension Transport {
+    func isOpenBlocked(_ target: Device) -> Bool { false }
 }
 
 struct ProtocolTiming {
     var readinessTimeout: TimeInterval = 15
     var ackTimeout: TimeInterval = 3
-    var aclTimeout: TimeInterval = 5
+    var openTimeout: TimeInterval = 5
     static let responseTimeout: TimeInterval = 0.75
     static let pollInterval: TimeInterval = 0.25
     static let grace: TimeInterval = 0.3
@@ -119,17 +129,17 @@ struct P21Protocol {
     let clock: ProtocolClock
 
     func open(_ target: Device) throws -> any Session {
-        let deadline = clock.now() + timing.aclTimeout
+        let deadline = clock.now() + timing.openTimeout
         for attempt in 1...3 {
-            while transport.isACLConnected(target) {
+            while transport.isOpenBlocked(target) {
                 let remaining = deadline - clock.now()
                 guard remaining > 0 else {
-                    throw OperationFailure(.transportBusy, "The macOS ACL link did not disconnect in time.", retryable: true)
+                    throw OperationFailure(.transportBusy, "The Bluetooth transport did not become available in time.", retryable: true)
                 }
                 clock.pause(min(ProtocolTiming.pollInterval, remaining))
             }
             guard clock.now() < deadline else {
-                throw OperationFailure(.transportBusy, "The RFCOMM open retry window expired.", retryable: true)
+                throw OperationFailure(.transportBusy, "The Bluetooth open retry window expired.", retryable: true)
             }
 
             do {
@@ -142,11 +152,11 @@ struct P21Protocol {
             } catch TransportFailure.busy {
                 let remaining = deadline - clock.now()
                 guard attempt < 3, remaining > 0 else {
-                    throw OperationFailure(.transportBusy, "RFCOMM channel 1 is busy (0xe00002bc).", retryable: true)
+                    throw OperationFailure(.transportBusy, "The Bluetooth transport is busy.", retryable: true)
                 }
                 clock.pause(min(ProtocolTiming.pollInterval, remaining))
             } catch {
-                throw OperationFailure(.transportOpenFailed, "Could not open RFCOMM channel 1.", retryable: true)
+                throw OperationFailure(.transportOpenFailed, "Could not open a Bluetooth session.", retryable: true)
             }
         }
         throw OperationFailure(.internalError, "Open loop exited unexpectedly.")
@@ -236,7 +246,7 @@ struct P21Protocol {
         while offset < data.count {
             let mtu = session.mtu
             guard mtu > 0 else {
-                throw OperationFailure(.transportWriteFailed, "The RFCOMM channel has no usable MTU.",
+                throw OperationFailure(.transportWriteFailed, "The Bluetooth session has no usable MTU.",
                                        retryable: true, jobMayHavePrinted: isJob && offset > 0)
             }
             let end = offset + min(mtu, data.count - offset)
@@ -244,7 +254,7 @@ struct P21Protocol {
                 try session.write(Data(data[offset..<end]))
             } catch {
                 // A failed synchronous write does not say how many bytes reached the printer.
-                throw OperationFailure(.transportWriteFailed, "An RFCOMM write failed.",
+                throw OperationFailure(.transportWriteFailed, "A Bluetooth session write failed.",
                                        retryable: !isJob, jobMayHavePrinted: isJob)
             }
             offset = end

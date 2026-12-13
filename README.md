@@ -2,6 +2,12 @@
 
 `nelko-p21` prepares and submits 14 × 40 mm labels to one paired Nelko P21 on macOS. A successful submission means the printer returned an acknowledgement. It does not confirm paper output.
 
+## Platform support
+
+v0.0.1 supports macOS 13 or later only. Bluetooth access goes through the `Transport` and `Session` protocols in `NelkoP21Core`. The only backend is the macOS IOBluetooth adapter in `NelkoP21Bluetooth`. Linux and Windows backends are not implemented and would plug in behind the same protocols.
+
+Rendering uses Apple's CoreGraphics, CoreText, and ImageIO. A port also needs a renderer that works without those frameworks.
+
 ## Build and install
 
 Use macOS 13 or later and Swift 5.9 or later. From a checkout:
@@ -39,7 +45,7 @@ Pair your P21 once in macOS Bluetooth settings before using it. Use `nelko-p21 d
 | `encode` | Local P21 job file, byte count, and SHA-256 |
 | `print` | One job submission and its acknowledgement |
 | `print-batch` | Acknowledgements for a bounded NDJSON batch, stopping at the first failure |
-| `doctor` | Local macOS version, Bluetooth framework availability, and paired P21 count |
+| `doctor` | Local macOS version, Bluetooth transport availability, and paired P21 count |
 
 Run `nelko-p21 COMMAND --help` for options. Use `--json` for the stable envelope or `--plain` for TSV. JSON is the default when stdout is not a terminal. Exit 0 means success; exits 2 through 9 distinguish input, unsupported target, policy, local output, transport, readiness, uncertain job outcome, and internal errors. Check the [CLI contract](docs/cli-contract.md) before handling failures. The CLI never automatically resends a job.
 

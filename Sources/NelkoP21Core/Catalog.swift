@@ -10,12 +10,12 @@ enum Command: String, CaseIterable {
         case .version: return "Show the CLI version."
         case .schema: return "Describe commands, flags, and errors as data."
         case .devices: return "List matching paired P21 devices without connecting."
-        case .status: return "Read readiness and battery bytes over RFCOMM."
+        case .status: return "Read readiness and battery bytes over Bluetooth."
         case .preview: return "Render an offline monochrome landscape PNG."
         case .encode: return "Write an offline P21 job file."
         case .print: return "Submit one job and wait for acknowledgement."
         case .printBatch: return "Submit jobs from a local NDJSON file in one session."
-        case .doctor: return "Check macOS, the Bluetooth framework, and paired P21 count without connecting."
+        case .doctor: return "Check the OS, Bluetooth transport availability, and paired P21 count without connecting."
         }
     }
 
@@ -66,7 +66,7 @@ enum Flag: String, CaseIterable {
         case .plain: return "Emit stable TSV without color."
         case .dryRun: return "Describe the action without opening Bluetooth or writing output files."
         case .resultsOnly: return "Emit only the result object on JSON success."
-        case .noInput: return "Never prompt. This CLI always requires explicit --yes for RFCOMM."
+        case .noInput: return "Never prompt. This CLI always requires explicit --yes to connect."
         case .color: return "Control color in human mode. Default: auto."
         case .help: return "Show help."
         case .device: return "Select a paired device. Overrides NELKO_P21_DEVICE."
@@ -78,7 +78,7 @@ enum Flag: String, CaseIterable {
         case .maxCount: return "Maximum batch size (1 to 500). Default: 50."
         case .ackTimeout: return "Wait for the first acknowledgement byte (0.05 to 60 s). Default: 3."
         case .readyTimeout: return "Readiness polling budget for subsequent batch jobs (0.05 to 60 s). Default: 15."
-        case .aclTimeout: return "Wait for ACL disconnect and busy retries (0.05 to 60 s). Default: 5."
+        case .aclTimeout: return "Wait for the Bluetooth transport to clear and retry a busy open (0.05 to 60 s). Default: 5."
         }
     }
 
@@ -138,12 +138,12 @@ public struct OperationCatalog {
                                    human: lines.isEmpty ? "No paired P21 candidates." : lines.joined(separator: "\n"))
         case .doctor:
             if dryRun { return plan("check_environment", human: "Would check the local environment.") }
-            let available = transport.frameworkAvailable
+            let available = transport.isAvailable
             let count = available ? Discovery.candidates(transport).count : 0
             return OperationResult(fields: [
                 "macos_version": .string(ProcessInfo.processInfo.operatingSystemVersionString),
                 "bluetooth_framework_available": .bool(available), "paired_p21_count": .integer(count)
-            ], human: "\(ProcessInfo.processInfo.operatingSystemVersionString); Bluetooth framework " +
+            ], human: "\(ProcessInfo.processInfo.operatingSystemVersionString); Bluetooth transport " +
                 "\(available ? "available" : "unavailable"); paired P21 candidates: \(count).")
         case .preview(let label, let output):
             let data = try Renderer.previewPNG(Renderer.render(label))
@@ -158,7 +158,7 @@ public struct OperationCatalog {
             return OperationResult(fields: job.fields.merging(["output": .string(output.path)]) { _, new in new },
                                    human: "\(dryRun ? "Would write" : "Wrote") \(job.data.count) job bytes to \(output.path). SHA-256: \(job.sha256)")
         case .status(let options):
-            if dryRun { return plan("query_readiness_and_battery", human: "Would query readiness and battery over RFCOMM.") }
+            if dryRun { return plan("query_readiness_and_battery", human: "Would query readiness and battery over Bluetooth.") }
             let (target, proto, session) = try connect(options)
             defer { session.close() }
             let mtu = session.mtu
@@ -191,8 +191,8 @@ public struct OperationCatalog {
         guard options.confirmed else {
             throw OperationFailure(.confirmationRequired, "Opening Bluetooth requires --yes.")
         }
-        guard transport.frameworkAvailable else {
-            throw OperationFailure(.unsupportedTarget, "The macOS IOBluetooth framework is unavailable.")
+        guard transport.isAvailable else {
+            throw OperationFailure(.unsupportedTarget, "No Bluetooth transport is available on this platform.")
         }
         let target = try Discovery.resolve(transport, selector: options.selector)
         let proto = P21Protocol(transport: transport, timing: options.timing, clock: clock)

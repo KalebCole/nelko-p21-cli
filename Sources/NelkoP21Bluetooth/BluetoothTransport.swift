@@ -7,7 +7,7 @@ public final class BluetoothTransport: Transport {
 
     public init() {}
 
-    public var frameworkAvailable: Bool {
+    public var isAvailable: Bool {
         NSClassFromString("IOBluetoothDevice") != nil && NSClassFromString("IOBluetoothRFCOMMChannel") != nil
     }
 
@@ -21,7 +21,8 @@ public final class BluetoothTransport: Transport {
         }
     }
 
-    public func isACLConnected(_ target: Device) -> Bool {
+    public func isOpenBlocked(_ target: Device) -> Bool {
+        // macOS may keep the underlying ACL link up after closing the RFCOMM channel.
         devices[target.id]?.isConnected() ?? false
     }
 

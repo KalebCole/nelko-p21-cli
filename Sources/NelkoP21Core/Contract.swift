@@ -96,15 +96,15 @@ public enum ErrorCode: String, CaseIterable {
     public var hint: String {
         switch self {
         case .invalidRequest: return "Run the command with --help and check the input."
-        case .unsupportedTarget: return "Select a paired device named P21 or Nelko on macOS 13 or later."
-        case .deviceNotFound: return "Pair the P21 once in macOS Bluetooth settings and check --device."
+        case .unsupportedTarget: return "Use a supported platform and select a paired device named P21 or Nelko."
+        case .deviceNotFound: return "Pair the P21 in your system Bluetooth settings and check --device."
         case .deviceAmbiguous: return "Run devices and use --device with one opaque id."
         case .confirmationRequired: return "Review the request with --dry-run, then pass --yes to run it."
         case .outputConflict: return "Choose a new output file in a writable directory."
         case .renderFailed: return "Use fewer or shorter lines, or supply a PNG that fits."
         case .encodeFailed: return "Check the output directory and available disk space, then try encode offline."
         case .pngInvalid: return "Use a readable, static PNG up to 284 by 96 pixels and 1 MiB."
-        case .transportBusy: return "Let the Bluetooth link disconnect and check the printer before trying again."
+        case .transportBusy: return "Wait for the Bluetooth transport to become available, then check the printer before trying again."
         case .transportOpenFailed: return "Check power, pairing, Bluetooth permission, and range."
         case .transportWriteFailed: return "Check the printer and link. Inspect for possible output before resubmitting."
         case .notReady: return "Check the printer and supplies, then run status --yes."

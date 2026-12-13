@@ -91,25 +91,25 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(fake.session.writes.dropFirst().map(\.count), [666, 500, 500, 500, 500, 500, 349])
     }
 
-    func testBusyOpenRetriesOnlyAfterAclDisconnect() {
+    func testBusyOpenRetriesOnlyAfterTransportClears() {
         let fake = FakeTransport()
-        fake.aclStates = [true, false, true, true, false]
+        fake.openBlockStates = [true, false, true, true, false]
         fake.openFailures = [.busy]
         fake.session.replies = [Response(Data([0])), Response(knownAck)]
         XCTAssertEqual(fake.cli.run(printArgs).exitCode, 0)
-        XCTAssertEqual(fake.aclChecks, 5)
+        XCTAssertEqual(fake.openBlockChecks, 5)
         XCTAssertEqual(fake.clock.pauses, [0.25, 0.25, 0.25, 0.25])
         XCTAssertEqual(fake.opened.count, 2)
         XCTAssertEqual(fake.session.writes.count, 7)
     }
 
-    func testPersistentAclAndRepeatedOpenBusyAreBounded() throws {
-        let connected = FakeTransport()
-        connected.staysConnected = true
-        _ = try assertFailure(connected.cli.run(printArgs + ["--acl-timeout", "0.5"]),
+    func testPersistentOpenBlockAndRepeatedOpenBusyAreBounded() throws {
+        let blocked = FakeTransport()
+        blocked.staysBlocked = true
+        _ = try assertFailure(blocked.cli.run(printArgs + ["--acl-timeout", "0.5"]),
                               .transportBusy, exit: 6, mayHavePrinted: false)
-        XCTAssertEqual(connected.clock.pauses, [0.25, 0.25])
-        XCTAssertTrue(connected.opened.isEmpty)
+        XCTAssertEqual(blocked.clock.pauses, [0.25, 0.25])
+        XCTAssertTrue(blocked.opened.isEmpty)
         let busy = FakeTransport()
         busy.openFailures = [.busy, .busy, .busy]
         _ = try assertFailure(busy.cli.run(printArgs), .transportBusy, exit: 6, mayHavePrinted: false)

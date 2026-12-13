@@ -142,6 +142,17 @@ final class CLITests: XCTestCase {
         XCTAssertEqual(fake.session.closeCount, 1)
     }
 
+    func testUnavailableTransportRefusesBeforeDiscovery() throws {
+        let fake = FakeTransport()
+        fake.isAvailable = false
+        let error = try assertFailure(fake.cli.run(["status", "--yes"]), .unsupportedTarget, exit: 3, mayHavePrinted: false)
+        XCTAssertEqual(error["message"] as? String, "No Bluetooth transport is available on this platform.")
+        let doctor = try XCTUnwrap(try jsonObject(fake.cli.run(["doctor"]))["result"] as? [String: Any])
+        XCTAssertEqual(doctor["bluetooth_framework_available"] as? Bool, false)
+        XCTAssertEqual(fake.pairingReads, 0)
+        XCTAssertTrue(fake.opened.isEmpty)
+    }
+
     func testPairedSelectionUsesFlagThenEnvironmentAndRejectsOtherDevices() throws {
         let fake = FakeTransport()
         let secondAddress = (fakeHexParts.dropLast() + ["10"]).joined(separator: "-")

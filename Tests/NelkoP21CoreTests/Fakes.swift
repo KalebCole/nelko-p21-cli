@@ -45,14 +45,14 @@ final class FakeSession: Session {
 }
 
 final class FakeTransport: Transport {
-    var frameworkAvailable = true
+    var isAvailable = true
     var devices = [defaultDevice]
     var pairingReads = 0
     var opened: [String] = []
     var openFailures: [TransportFailure] = []
-    var aclChecks = 0
-    var aclStates: [Bool] = []
-    var staysConnected = false
+    var openBlockChecks = 0
+    var openBlockStates: [Bool] = []
+    var staysBlocked = false
     let clock = TestClock()
     lazy var session = FakeSession(clock: clock)
 
@@ -62,9 +62,9 @@ final class FakeTransport: Transport {
 
     func pairedDevices() -> [Device] { pairingReads += 1; return devices }
 
-    func isACLConnected(_ target: Device) -> Bool {
-        aclChecks += 1
-        return aclStates.isEmpty ? staysConnected : aclStates.removeFirst()
+    func isOpenBlocked(_ target: Device) -> Bool {
+        openBlockChecks += 1
+        return openBlockStates.isEmpty ? staysBlocked : openBlockStates.removeFirst()
     }
 
     func open(_ target: Device) throws -> any Session {

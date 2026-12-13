@@ -1,5 +1,11 @@
 # Limitations
 
+## Platform support
+
+v0.0.1 supports macOS 13 or later only. Bluetooth access goes through the `Transport` and `Session` protocols in `NelkoP21Core`. The only backend is the macOS IOBluetooth adapter in `NelkoP21Bluetooth`, which handles the native connection checks, RFCOMM channel selection, and error mapping. Linux and Windows backends are not implemented and would plug in behind the same protocols.
+
+Rendering in `NelkoP21Core/Raster.swift` uses CoreGraphics, CoreText, and ImageIO for drawing, text, and PNG handling. Adding a Bluetooth backend alone would leave this separate portability gap. A port also needs to replace or adapt the Darwin file I/O and CLI entry point.
+
 ## Verified live in prototype runs
 
 - Native macOS IOBluetooth RFCOMM channel 1 opened successfully. MTU 666 was observed.
@@ -14,7 +20,6 @@
 - The `BATTERY?` response was observed only on 2026-09-14. Its units are undecoded and there is no battery threshold.
 - Sizes other than 14 × 40 mm are unsupported and unproven. Density other than 15 and `DIRECTION` other than `1,1` are unproven.
 - The CLI supports one P21 at a time. Behavior with multiple paired P21s is tested with fakes and untested live.
-- The transport is macOS-only (IOBluetooth). There is no Linux or Windows transport.
 - The binary has no distribution signature or Apple notarization. First-run macOS Bluetooth permission (TCC) behavior for the CLI is unverified in CI. A one-time Bluetooth permission prompt or pairing step in macOS may be required.
 - Reconnect after a power cycle has no proven automation beyond the ACL wait and bounded retry for `0xe00002bc`.
 - There are no persistent printer settings, firmware features, or reset commands.
