@@ -1,4 +1,4 @@
-# CLI contract, v0.0.1
+# CLI contract, v0.0.2
 
 `nelko-p21 COMMAND [options]` accepts global options before or after the command. Give each option value as a separate argument. `nelko-p21 COMMAND --help` and `nelko-p21 help COMMAND` describe the options. Use `nelko-p21 schema --json --results-only` for machine-readable command, flag, limit, error, and exit metadata.
 
@@ -12,7 +12,7 @@
 | `--color auto\|always\|never` | ANSI color in human mode only. `auto` uses each stream's terminal status. |
 | `-h`, `--help` | Show help in the selected output mode. |
 
-Human output is the default in a terminal. It writes results to stdout and errors and warnings to stderr. TSV uses sorted `key<TAB>value` rows, one per top-level result field. String values escape backslash, tab, carriage return, and newline. Arrays and objects use compact JSON with sorted keys; numbers, booleans, and null use JSON spelling. Plain errors are an `error<TAB>JSON` row on stderr and warnings are `warning<TAB>message` rows.
+Human output is the default in a terminal. It writes results to stdout and errors and warnings to stderr. TSV uses sorted `key<TAB>value` rows, one per top-level result field, with dotted keys for each field of the new `status` and `roll` objects. String values escape backslash, tab, carriage return, and newline. Arrays and other objects use compact JSON with sorted keys; numbers, booleans, and null use JSON spelling. Plain errors are an `error<TAB>JSON` row on stderr and warnings are `warning<TAB>message` rows.
 
 ## Commands and inputs
 
@@ -22,13 +22,17 @@ Human output is the default in a terminal. It writes results to stdout and error
 | `schema` | Describes the CLI. Select JSON for the complete catalog. |
 | `devices` | Lists name and ID for paired P21 candidates. No scan or connection. |
 | `doctor` | Reports macOS version, Bluetooth transport availability (`bluetooth_framework_available`), and paired P21 count. No connection or permission test. |
-| `status` | `--yes`, optional `--device` and `--acl-timeout`. Returns device, MTU, readiness and battery fields. An absent or unfamiliar reply is an observation with a warning; transport failures are errors. |
+| `status` | `--yes`, optional `--device` and `--acl-timeout`. Adds decoded `status` and `roll` to device, MTU, readiness, and legacy raw battery fields. An absent or unrecognized legacy battery reply is a warning. A malformed status or roll reply is an error. |
+| `battery` | `--yes`, optional `--device` and `--acl-timeout`. Returns `percent`, `charging`, and `percent_reliable`. The percent is unreliable while charging. |
+| `config` | `--yes`, optional `--device` and `--acl-timeout`. Reads DPI, hardware and firmware versions, the auto-off code and minutes, and the beep state. Optional `--timeout 0\|15\|30\|60` or `--beep on\|off` writes settings and confirms them by reading back. |
 | `preview` | `--text LINE` or `--png FILE`, plus `--out FILE`. Writes the monochrome landscape PNG and reports dimensions and PNG byte count. |
 | `encode` | Same input and output flags as preview. Writes the 3,515-byte job and reports its byte count and SHA-256. |
 | `print` | Same label input as preview, plus `--yes`, optional `--device`, `--acl-timeout`, and `--ack-timeout`. |
 | `print-batch` | `--file FILE`, `--yes`, optional `--device`, `--acl-timeout`, `--ack-timeout`, `--ready-timeout`, and `--max-count`. |
 
 Preview and encode require a new output path in a writable directory and do not overwrite existing files. Dry runs skip writing and do not prove that the output path is writable. Dry runs on Bluetooth commands skip both discovery and connection. Print dry runs report `state: "planned"`, `job_bytes`, and `sha256`. Batch dry runs also report `planned_count` and include those fields with a one-based `index` per job.
+
+Config dry runs return `commands_hex` in send order: timer if requested, beep if requested, and a final read. Live settings failures after a write was attempted set `error.details.settings_may_have_changed: true`, `retryable: false`, and `job_may_have_printed: false`. A read-back mismatch includes the resulting configuration under `error.details.config`. Read `config --yes` to check the current settings before issuing another write.
 
 There are two label inputs. Choose one:
 
@@ -68,7 +72,7 @@ Real batch success reports `completed_count` and `jobs` with each acknowledgemen
 | 3 | Unsupported device or unavailable Bluetooth transport | `unsupported_target` |
 | 4 | Confirmation or policy refusal | `confirmation_required` |
 | 5 | Local render, encode, or output failure | `output_conflict`, `render_failed`, `encode_failed` |
-| 6 | Discovery, transport, or session failure before the current job write | `device_not_found`, `device_ambiguous`, `transport_busy`, `transport_open_failed`, `transport_write_failed` before the job write |
+| 6 | Discovery, transport, session, or query protocol failure | `device_not_found`, `device_ambiguous`, `transport_busy`, `transport_open_failed`, `transport_write_failed` before the job write, `reply_malformed`, `reply_wrong_prefix`, `reply_wrong_length`, `reply_crc_mismatch`, `reply_invalid_bcd`, `config_verification_failed` |
 | 7 | Readiness gate failure before the current job write | `not_ready`, `readiness_timeout` |
 | 8 | Acknowledgement failure or an uncertain job write | `ack_timeout`, `ack_invalid`, `transport_write_failed` during the job write |
 | 9 | Internal error | `internal` |

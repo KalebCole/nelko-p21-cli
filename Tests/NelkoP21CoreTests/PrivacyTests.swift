@@ -38,7 +38,7 @@ final class PrivacyTests: XCTestCase {
         _ = try assertFailure(failure, .transportOpenFailed, exit: 6, mayHavePrinted: false)
         XCTAssertEqual(try guardInput(failure.stdout + failure.stderr).0, 0)
 
-        fake.session.replies = [Response(Data([0])), Response(Data(fakeOctets))]
+        fake.session.replies = [Response(Data([0])), Response(knownAck), Response(Data(fakeOctets))]
         let status = fake.cli.run(["status", "--yes", "--device", fakeAddress])
         XCTAssertEqual(status.exitCode, 0)
         XCTAssertEqual(try guardInput(status.stdout + status.stderr).0, 0)

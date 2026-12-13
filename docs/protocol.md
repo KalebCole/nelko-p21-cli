@@ -27,9 +27,17 @@ PRINT 1 CRLF
 
 The first five bytes are `1b 21 6f 0d 0a`. The full framed job is 3,515 bytes. Report `acknowledged` only after all writes succeed and a non-truncated, 16-byte reply arrives within the response window. The captured reply was `000c011203000301121215280f0eed03`. Compare length, not payload: its fields are undecoded. Zero reply bytes cause `ack_timeout`; any other length than 16 or an over-limit response causes `ack_invalid`. Partial transmission is possible when a native write fails and the API does not report how much reached the device. Never automatically resend after any job write attempt, including the first chunk.
 
-## Status
+## Status, battery, and configuration
 
-`status` sends the readiness query and then `BATTERY?\r\n`, and closes the channel. The 2026-09-14 reply was `424154544552592075000d0a`: ASCII `BATTERY `, two bytes (`75 00` in hex), then CRLF. Report raw hex, byte count, whether collection was truncated, and the two bytes as unsigned integers only for that framing. The units are undecoded; the reply is informational and does not gate any print.
+`status` sends raw `ESC ! ?` (`1b 21 3f`), then raw `ESC ! o` (`1b 21 6f`), then `BATTERY?\r\n` for the legacy battery fields. It waits for each reply before writing the next command. The raw queries omit CRLF and expect exactly one and 16 response bytes, respectively. Printing still uses the readiness and job framing above.
+
+The status byte decodes to `READY` (00), `LID_OPEN` (01), `FEEDING` (02), `PAPER_ERROR` (03), `NO_PAPER` (04), `PAUSED` (10), `BUSY` (20), `OUT_OF_PAPER` (24), `LOW_BATTERY` (30), `OVERHEATED` (80), or `NO_POWER` (90), with codes in hex. Unknown codes retain the raw byte.
+
+The roll reply begins with a status byte and a tag length of 12. The next 12 bytes are the paper code and contain the tag format, trade flag, color, batch, style, size, length, and label dimensions. Format 2 and later tags use the low nibble for style and may provide a nonzero gap in mm. All-zero tag data has no readable paper code. The last two bytes are a big-endian CRC16/MODBUS over the first 14 bytes (initial value `0xffff`, polynomial `0xa001`).
+
+`battery` expects ASCII `BATTERY `, a byte with two BCD digits, a charging flag, and CRLF. `status` retains the raw hex, byte count, truncation flag, and unsigned payload bytes for compatibility. The 2026-09-14 raw reply had payload `75 00` in hex. The decoded percentage does not gate printing.
+
+`config` expects ASCII `CONFIG `, at least 10 payload bytes, and CRLF. The first 10 bytes hold a big-endian DPI, three hardware version bytes, three firmware version bytes, then one auto-off code and one beep flag. Extra bytes are ignored. Text prefixes are matched case-insensitively at the start, and only the final CRLF ends the reply because the binary payload can include CRLF. Settings use ASCII `TIMER ` or `BEEP ` followed by a raw value byte and CRLF. Neither setting sends a reply; a subsequent `CONFIG?` confirms the new values.
 
 ## Raster and PNG input (#20)
 
@@ -42,9 +50,10 @@ The golden test checks that the 96 × 284 reference PNG from the 2026-12-13 live
 | Subject | Verified evidence | Unverified or undecoded |
 | --- | --- | --- |
 | Native RFCOMM and ACL wait | Channel 1 and MTU 666 observed; immediate reopen returned `0xe00002bc` and later succeeded after ACL disconnect, 2026-09-14. Native label submission repeated 2026-12-13. | Candidate's discovery and permission behavior, multiple paired devices, and automated reconnect after a power cycle. |
-| Readiness and one-session pacing | `00` readiness, clockwise 14 × 40 mm jobs, and acknowledgement pacing in a [14-label run](https://github.com/KalebCole/nelko-p21-cli/issues/4#issuecomment-5672455769) on 2026-09-14 and a six-label run on 2026-12-13. | Other readiness values and fault conditions have no decoded meaning. |
+| Readiness and one-session pacing | `00` readiness, clockwise 14 × 40 mm jobs, and acknowledgement pacing in a [14-label run](https://github.com/KalebCole/nelko-p21-cli/issues/4#issuecomment-5672455769) on 2026-09-14 and a six-label run on 2026-12-13. | Other conditions are not used to gate printing beyond failing the readiness check. |
 | Terminal acknowledgement | Fully successful writes followed by a 16-byte response, observed on both dates. | Field meanings, negative acknowledgement shapes, and whether any reply proves paper output. |
-| Battery query | Matching response captured 2026-09-14. | Reply units and more recent behavior. |
+| Status and roll | Only `READY`, `NO_PAPER`, and the stock-roll label block have been observed on this printer. | Other status values and tag formats are unverified. |
+| Battery, config, and settings | A raw battery response was captured on 2026-09-14. | The new fields and settings were decoded from observed behavior and public protocol notes, not yet verified on live hardware. |
 | Candidate PNG path | Golden raster job equality, rotation, alpha, threshold, size limits, and dry run verified offline. | Independent PNG through this CLI to live hardware. |
 
 See the historical [transport investigation](live-transport-investigation.md) and [layout calibration](p21-layout-calibration-2026-09-14.md). The prototype evidence informed the candidate; building and testing it did not open Bluetooth or submit a label.

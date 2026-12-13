@@ -98,14 +98,14 @@ The examples are pretty-printed. The CLI writes one compact line with sorted key
 
 ### Guardrails
 
-- **`--yes`**: `status`, `print`, and `print-batch` refuse to open Bluetooth without it. The refusal is `confirmation_required`, exit 4.
+- **`--yes`**: `status`, `battery`, `config`, `print`, and `print-batch` refuse to open Bluetooth without it. The refusal is `confirmation_required`, exit 4.
 - **`--dry-run`**: describes the action without opening Bluetooth or writing files. Local validation can still fail.
 - **`--no-input`**: never prompts. This is already the default.
 - **`job_may_have_printed`**: true when a job write was attempted and the outcome is uncertain. Look at the printer before you act.
 - **`retryable`**: true only when a manual retry is reasonable after you fix a pre-job condition. Never true once a job may have printed.
 - **No resend**: the CLI never automatically resends a job.
 
-For machine-readable metadata, run `nelko-p21 schema --json --results-only`. It lists every command, flag, limit, error, and exit code.
+For machine-readable metadata, run `nelko-p21 schema --json --results-only`. It lists commands, flags, limits, errors, exit codes, and the result fields for `status`, `battery`, and `config`.
 
 ## Commands
 
@@ -114,7 +114,9 @@ For machine-readable metadata, run `nelko-p21 schema --json --results-only`. It 
 | `version` | CLI version |
 | `schema` | Machine-readable command, flag, and error catalog |
 | `devices` | Paired P21 candidates by name and opaque ID. No scan, no connection |
-| `status` | RFCOMM readiness and raw battery response |
+| `status` | Decoded printer status and roll details, plus the original readiness and raw battery fields |
+| `battery` | Charge percentage, charging state, and whether the percentage is meaningful |
+| `config` | Printer configuration, with optional auto-off and beep settings and read-back |
 | `preview` | Local 284 × 96 monochrome PNG |
 | `encode` | Local P21 job file, byte count, and SHA-256 |
 | `print` | One job submission and its acknowledgement |
@@ -142,13 +144,59 @@ Options that belong to specific commands:
 | `--out FILE` | `preview`, `encode`. A new path. Existing files are never overwritten |
 | `--file FILE` | `print-batch`. NDJSON batch input |
 | `--max-count COUNT` | `print-batch`. 1 to 500, default 50 |
-| `--yes` | `status`, `print`, `print-batch`. Authorizes opening Bluetooth for this run |
-| `--device SELECTOR` | `status`, `print`, `print-batch`. Exact name, opaque ID, or address (input only). Overrides `NELKO_P21_DEVICE` |
-| `--acl-timeout SECONDS` | `status`, `print`, `print-batch`. Wait for a busy transport to clear. Default 5 |
+| `--yes` | `status`, `battery`, `config`, `print`, `print-batch`. Authorizes opening Bluetooth for this run |
+| `--device SELECTOR` | Same commands as `--yes`. Exact name, opaque ID, or address (input only). Overrides `NELKO_P21_DEVICE` |
+| `--acl-timeout SECONDS` | Same commands as `--yes`. Wait for a busy transport to clear. Default 5 |
+| `--timeout 0\|15\|30\|60` | `config`. Auto-off timer in minutes, with 0 for never |
+| `--beep on\|off` | `config`. Enable or disable the printer beep |
 | `--ack-timeout SECONDS` | `print`, `print-batch`. Wait for the first acknowledgement byte. Default 3 |
 | `--ready-timeout SECONDS` | `print-batch`. Readiness polling budget between jobs. Default 15 |
 
-Timeouts accept 0.05 to 60 seconds.
+Connection and print timeout flags accept 0.05 to 60 seconds. The `config --timeout` setting uses minutes.
+
+### Status, battery, and configuration
+
+```sh
+nelko-p21 status --yes --plain
+nelko-p21 battery --yes --json
+nelko-p21 config --yes --json
+nelko-p21 config --timeout 15 --beep off --dry-run --json
+nelko-p21 config --timeout 15 --beep off --yes --json
+```
+
+These are example `result` objects from the success envelope:
+
+```json
+{
+  "device": {"id": "<opaque ID>", "name": "P21"},
+  "mtu": 666,
+  "ready": true,
+  "readiness_hex": "00",
+  "readiness_truncated": false,
+  "battery": {"reply_hex": "424154544552592075000d0a", "reply_bytes": 12, "reply_truncated": false, "value": 117, "second_byte": 0, "units": "undecoded"},
+  "status": {"name": "READY", "raw": 0},
+  "roll": {
+    "paper_code": "011203000301121215280F0E",
+    "tag_format": 1, "trade_flag": 2, "color": "white", "batch": 3, "style": "gapped",
+    "label_width_mm": 14, "label_length_mm": 40, "usable_label_width": 15, "gap_mm": null,
+    "roll_outer_size": 18, "roll_total_length": 21, "tag_readable": true, "crc_ok": true
+  }
+}
+```
+
+`status` uses `"unknown"` for unrecognized status bytes and still returns the raw integer. An unreadable tag has `paper_code: null` and `tag_readable: false`. `gap_mm` is null when the tag does not encode it. The stock roll has a 5 mm gap. The roll outer size, total length, and usable width are raw values. `--plain` shows the decoded fields on individual lines, such as `status.name` and `roll.label_width_mm`.
+
+```json
+{"percent": 99, "charging": true, "percent_reliable": false}
+```
+
+Use `battery` for decoded charge. The printer reports 99 percent while charging, so that value is not meaningful until charging stops.
+
+```json
+{"dpi": 203, "hardware_version": "0.0.3", "firmware_version": "4.2.4", "auto_off_minutes": 15, "auto_off_code": 1, "beep": false}
+```
+
+A config dry run shows `commands_hex` in send order, including the final `CONFIG?` read, and skips Bluetooth. A live update returns the read-back configuration after confirming the requested settings. If verification fails after a write was attempted, read `config --yes` before trying again; `error.details.settings_may_have_changed` is true and `job_may_have_printed` is false.
 
 ### Label input
 
@@ -168,7 +216,7 @@ Timeouts accept 0.05 to 60 seconds.
 | 3 | Unsupported device or unavailable Bluetooth transport<br>`unsupported_target` |
 | 4 | Confirmation or policy refusal<br>`confirmation_required` |
 | 5 | Local render, encode, or output failure<br>`output_conflict` `render_failed` `encode_failed` |
-| 6 | Discovery, transport, or session failure before the job write<br>`device_not_found` `device_ambiguous` `transport_busy` `transport_open_failed` `transport_write_failed` |
+| 6 | Discovery, transport, session, or query protocol failure<br>`device_not_found` `device_ambiguous` `transport_busy` `transport_open_failed` `transport_write_failed` `reply_malformed` `reply_wrong_prefix` `reply_wrong_length` `reply_crc_mismatch` `reply_invalid_bcd` `config_verification_failed` |
 | 7 | Readiness gate failed before the job write<br>`not_ready` `readiness_timeout` |
 | 8 | Acknowledgement failure or an uncertain job write<br>`ack_timeout` `ack_invalid` `transport_write_failed` |
 | 9 | Internal error<br>`internal` |
@@ -181,13 +229,13 @@ Exit 1 is reserved. A `transport_write_failed` exits 6 when it happens before th
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/architecture-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/architecture-light.svg">
-    <img alt="Architecture: an agent or shell calls the nelko-p21 CLI, which uses NelkoP21Core. The core holds the OS-agnostic Transport and Session protocols and an Apple-only rendering seam. The IOBluetooth RFCOMM backend ships in v0.0.1 for macOS 13 or later; a Linux or Windows backend is a dashed future slot. The backend talks to the Nelko P21 over Bluetooth RFCOMM." src="docs/assets/architecture-light.svg" width="100%">
+    <img alt="Architecture: an agent or shell calls the nelko-p21 CLI, which uses NelkoP21Core. The core holds the OS-agnostic Transport and Session protocols and an Apple-only rendering seam. v0.0.2 supports the IOBluetooth RFCOMM backend on macOS 13 or later; a Linux or Windows backend is a dashed future slot. The backend talks to the Nelko P21 over Bluetooth RFCOMM." src="docs/assets/architecture-light.svg" width="100%">
   </picture>
 </p>
 
 *Flow: agent or shell, the CLI, `NelkoP21Core`, then the transport backend and the printer. Rendering happens inside the core.*
 
-**v0.0.1 supports macOS 13 or later only.** Bluetooth access goes through the `Transport` and `Session` protocols in `NelkoP21Core/P21Protocol.swift`. The only backend is the macOS IOBluetooth adapter in `NelkoP21Bluetooth`, which opens RFCOMM. Linux and Windows backends are not implemented. They would plug in behind the same protocols.
+**v0.0.2 supports macOS 13 or later only.** Bluetooth access goes through the `Transport` and `Session` protocols in `NelkoP21Core/P21Protocol.swift`. The only backend is the macOS IOBluetooth adapter in `NelkoP21Bluetooth`, which opens RFCOMM. Linux and Windows backends are not implemented. They would plug in behind the same protocols.
 
 Rendering is the remaining portability seam. `Raster.swift` uses CoreGraphics, CoreText, and ImageIO, so a port also needs a renderer that works without those frameworks, plus replacements for the Darwin file I/O and the CLI entry point.
 
@@ -196,7 +244,7 @@ Rendering is the remaining portability seam. `Raster.swift` uses CoreGraphics, C
 The full list, with what was verified on hardware and what was not, lives in [docs/LIMITATIONS.md](docs/LIMITATIONS.md). The short version:
 
 - **Acknowledgement is not paper output.** The reply fields are undecoded. The CLI records software-observable results only.
-- **Printer conditions are unknown.** Paper-out, cover-open, jam, low-ribbon, and low-battery behavior is unexplored. Battery units are undecoded.
+- **Limited live evidence.** Only `READY`, `NO_PAPER`, and the stock-roll label block have been observed on this printer. Battery, config, settings, and the other status values were decoded from observed behavior and public protocol notes, not yet verified on live hardware.
 - **One label size.** Only 14 × 40 mm is supported. Other sizes, densities, and directions are unproven.
 - **One printer at a time.** Several paired P21s are tested with fakes, not live.
 - **Unsigned binary.** There is no signature or notarization, and first-run Bluetooth permission behavior is unverified in CI.
