@@ -345,4 +345,56 @@ mod tests {
             "render_failed"
         );
     }
+
+    #[test]
+    fn glyph_maps_whitespace_known_and_unknown_characters() {
+        assert_eq!(glyph(' '), [0; 7]);
+        assert_eq!(glyph('\n'), [0; 7]);
+        assert_eq!(glyph('A'), [14, 17, 17, 31, 17, 17, 17]);
+        assert_eq!(glyph('🙂'), [31, 17, 21, 17, 21, 17, 31]);
+    }
+
+    #[test]
+    fn from_text_rejects_blank_input_and_blank_lines() {
+        assert_eq!(Bitmap::from_text(&[]).err().unwrap().code, "invalid_request");
+        assert_eq!(
+            Bitmap::from_text(&["   ".into()]).err().unwrap().code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn from_text_rejects_more_than_eight_lines() {
+        let lines = vec!["A".to_string(); 9];
+        assert_eq!(
+            Bitmap::from_text(&lines).err().unwrap().code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn encode_has_expected_layout_for_white_bitmap() {
+        let bitmap = Bitmap::white();
+        let encoded = bitmap.encode();
+        let payload = &encoded[HEADER.len()..encoded.len() - TRAILER.len()];
+        assert!(encoded.starts_with(HEADER));
+        assert!(encoded.ends_with(TRAILER));
+        assert_eq!(payload.len(), WIDTH * (HEIGHT / 8));
+        assert!(payload.iter().all(|byte| *byte == 0xff));
+    }
+
+    #[test]
+    fn preview_round_trip_preserves_text_bitmap() {
+        let bitmap = Bitmap::from_text(&["Edge case".into()]).unwrap();
+        let preview = bitmap.preview().unwrap();
+        let decoded = Bitmap::from_png(&preview).unwrap();
+        assert_eq!(decoded.pixels, bitmap.pixels);
+    }
+
+    #[test]
+    fn static_png_check_rejects_animated_chunk_marker() {
+        let mut png = include_bytes!("../../contract/fixtures/label.png").to_vec();
+        png[12..16].copy_from_slice(b"acTL");
+        assert!(!is_static_png(&png));
+    }
 }
