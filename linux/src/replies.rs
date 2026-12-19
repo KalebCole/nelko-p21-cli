@@ -174,3 +174,80 @@ fn length_failure(reply: &Response, command: &str, expected: usize, at_least: bo
         "received_bytes": reply.bytes.len(), "truncated": reply.truncated,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response(bytes: &[u8]) -> Response {
+        Response { bytes: bytes.to_vec(), truncated: false }
+    }
+
+    #[test]
+    fn status_names_all_known_codes_and_unknown() {
+        for (code, name) in [(0,"READY"),(1,"LID_OPEN"),(2,"FEEDING"),(3,"PAPER_ERROR"),(4,"NO_PAPER"),(16,"PAUSED"),(32,"BUSY"),(36,"OUT_OF_PAPER"),(48,"LOW_BATTERY"),(128,"OVERHEATED"),(144,"NO_POWER")] {
+            assert_eq!(status_name(code), name);
+        }
+        assert_eq!(status_name(255), "unknown");
+    }
+
+    #[test]
+    fn status_validates_exact_and_truncated_replies() {
+        assert_eq!(status(&response(&[3])).unwrap(), 3);
+        assert_eq!(status(&response(&[3, 4])).unwrap_err().code, "reply_wrong_length");
+        let mut truncated = response(&[3]); truncated.truncated = true;
+        assert_eq!(status(&truncated).unwrap_err().code, "reply_wrong_length");
+    }
+
+    #[test]
+    fn battery_parses_and_validates_fields_and_framing() {
+        let value = battery(&response(b"battery \x87\x01\r\n")).unwrap();
+        assert_eq!(value["percent"], 87); assert_eq!(value["charging"], true);
+        for bad in [b"BATTERY \xfa\x00\r\n".as_slice(), b"BATTERY \x80\x02\r\n"] { assert!(battery(&response(bad)).is_err()); }
+        assert_eq!(battery(&response(b"NOPE 80\r\n")).unwrap_err().code, "reply_wrong_prefix");
+        assert_eq!(battery(&response(b"BATTERY \x80\x00")).unwrap_err().code, "reply_malformed");
+        assert_eq!(battery(&response(b"BATTERY \x80\x00x\r\n")).unwrap_err().code, "reply_wrong_length");
+    }
+
+    #[test]
+    fn config_parses_mapping_and_rejects_invalid_data() {
+        let value = config(&response(b"CONFIG \x02\x58\x01\x02\x03\x04\x05\x06\x02\x01\r\n")).unwrap();
+        assert_eq!(value["dpi"], 600); assert_eq!(value["hardware_version"], "1.2.3");
+        assert_eq!(value["firmware_version"], "4.5.6"); assert_eq!(value["auto_off_minutes"], 30); assert_eq!(value["beep"], true);
+        let value = config(&response(b"CONFIG \x00\x01\x01\x02\x03\x04\x05\x06\x09\x00\r\n")).unwrap();
+        assert!(value["auto_off_minutes"].is_null());
+        assert_eq!(config(&response(b"CONFIG \x00\x01\x01\x02\x03\x04\x05\x06\x00\x02\r\n")).unwrap_err().code, "reply_malformed");
+        assert!(config(&response(b"CONFIG \x00\r\n")).is_err());
+    }
+
+    #[test]
+    fn roll_validates_crc_length_and_decodes_tag() {
+        let stock = [0x00,0x0c,0x01,0x12,0x03,0x00,0x03,0x01,0x12,0x12,0x15,0x28,0x0f,0x0e,0xed,0x03];
+        let (status, value) = roll(&response(&stock)).unwrap();
+        assert_eq!(status, 0);
+        assert_eq!(value["color"], "white");
+        assert_eq!(value["style"], "gapped");
+        assert_eq!(value["tag_format"], 1);
+        assert_eq!(value["batch"], 3);
+        assert!(value["gap_mm"].is_null());
+
+        let format_two = [0x00,0x0c,0x01,0x23,0x03,0x00,0x03,0xa2,0x05,0x12,0x15,0x28,0x0f,0x0e,0x3c,0x68];
+        let (_, value) = roll(&response(&format_two)).unwrap();
+        assert_eq!(value["style"], "black-mark");
+        assert_eq!(value["gap_mm"], 5);
+        assert_eq!(value["tag_format"], 2);
+
+        let unreadable = [0x04,0x0c,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x09,0xbf];
+        let (status, value) = roll(&response(&unreadable)).unwrap();
+        assert_eq!(status, 4);
+        assert_eq!(value["tag_readable"], false);
+
+        let bad_crc = [0x00,0x0c,0x01,0x12,0x03,0x00,0x03,0x01,0x12,0x12,0x15,0x28,0x0f,0x0e,0xed,0x00];
+        assert_eq!(roll(&response(&bad_crc)).unwrap_err().code, "reply_crc_mismatch");
+        let short = [0x00,0x0c,0x01,0x12,0x03,0x00,0x03,0x01,0x12,0x12,0x15,0x28,0x0f,0x0e,0xed];
+        assert_eq!(roll(&response(&short)).unwrap_err().code, "reply_wrong_length");
+
+        let wrong_tag_length = [0x00,0x0b,0x01,0x23,0x03,0x00,0x03,0xa2,0x05,0x12,0x15,0x28,0x0f,0x0e,0x7b,0x63];
+        assert_eq!(roll(&response(&wrong_tag_length)).unwrap_err().code, "reply_malformed");
+    }
+}
