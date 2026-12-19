@@ -8,6 +8,7 @@ mod transport;
 
 #[cfg(test)]
 mod shared_tests;
+#[cfg(test)] mod contract_tests;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::Path;
