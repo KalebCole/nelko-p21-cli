@@ -246,3 +246,122 @@ fn write(session: &mut impl Session, mut bytes: &[u8], is_job: bool) -> Result<(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::replies::Response;
+    use std::{collections::VecDeque, io};
+
+    struct Fake {
+        mtu: usize,
+        writes: Vec<Vec<u8>>,
+        replies: VecDeque<Response>,
+    }
+
+    impl Fake {
+        fn new(replies: &[&[u8]]) -> Self {
+            Self {
+                mtu: 64,
+                writes: Vec::new(),
+                replies: replies.iter().map(|bytes| Response {
+                    bytes: bytes.to_vec(), truncated: false,
+                }).collect(),
+            }
+        }
+    }
+
+    impl Session for Fake {
+        fn mtu(&self) -> usize { self.mtu }
+        fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+            self.writes.push(bytes.to_vec());
+            Ok(())
+        }
+        fn response(&mut self, _: Instant) -> Response {
+            self.replies.pop_front().unwrap_or_default()
+        }
+    }
+
+    fn job() -> Job {
+        Job::new(crate::raster::Bitmap::from_text(&["x".into()]).unwrap())
+    }
+
+    fn config_reply(timer: u8, beep: u8) -> &'static [u8] {
+        Box::leak([b"CONFIG ".as_slice(), &[2, 88, 1, 2, 3, 4, 5, 6, timer, beep], b"\r\n"].concat().into_boxed_slice())
+    }
+
+    #[test]
+    fn settings_writes_cover_empty_each_setting_and_both() {
+        assert_eq!(Settings::default().writes().count(), 0);
+        assert_eq!(Settings { timer: Some(15), beep: None }.writes().collect::<Vec<_>>(), [b"TIMER \x0f\r\n".to_vec()]);
+        for (setting, byte) in [(false, 0), (true, 1)] {
+            assert_eq!(Settings { timer: None, beep: Some(setting) }.writes().collect::<Vec<_>>(), [vec![b'B', b'E', b'E', b'P', b' ', byte, b'\r', b'\n']]);
+        }
+        assert_eq!(Settings { timer: Some(30), beep: Some(true) }.writes().collect::<Vec<_>>(), [b"TIMER \x1e\r\n".to_vec(), b"BEEP \x01\r\n".to_vec()]);
+    }
+
+    #[test]
+    fn config_without_settings_reads_and_parses_config() {
+        let result = config(&mut Fake::new(&[config_reply(1, 1)]), &Settings::default(), Duration::ZERO).unwrap();
+        assert_eq!(result["dpi"], 600);
+        assert_eq!(result["auto_off_code"], 1);
+        assert_eq!(result["beep"], true);
+    }
+
+    #[test]
+    fn config_matching_settings_succeed() {
+        let mut session = Fake::new(&[config_reply(2, 0)]);
+        let result = config(&mut session, &Settings { timer: Some(2), beep: Some(false) }, Duration::ZERO).unwrap();
+        assert_eq!(result["auto_off_code"], 2);
+        assert_eq!(session.writes, [b"TIMER \x02\r\n".to_vec(), b"BEEP \x00\r\n".to_vec(), CONFIG.to_vec()]);
+    }
+
+    #[test]
+    fn config_mismatch_is_nonretryable_and_may_have_changed() {
+        let err = config(&mut Fake::new(&[config_reply(1, 1)]), &Settings { timer: Some(2), beep: None }, Duration::ZERO).unwrap_err();
+        assert_eq!(err.code, "config_verification_failed");
+        assert!(!err.retryable);
+        assert_eq!(err.details["settings_may_have_changed"], true);
+    }
+
+    #[test]
+    fn battery_parses_and_empty_reply_times_out() {
+        assert_eq!(battery(&mut Fake::new(&[b"BATTERY \x42\x00\r\n"]), Duration::ZERO).unwrap()["percent"], 42);
+        assert_eq!(battery(&mut Fake::new(&[b""]), Duration::ZERO).unwrap_err().code, "reply_timeout");
+    }
+
+    #[test]
+    fn readiness_rejects_nonzero_and_empty_poll_times_out() {
+        assert_eq!(wait_ready(&mut Fake::new(&[b"\x01"]), Duration::ZERO, false).unwrap_err().code, "not_ready");
+        assert_eq!(wait_ready(&mut Fake::new(&[]), Duration::ZERO, true).unwrap_err().code, "readiness_timeout");
+    }
+
+    #[test]
+    fn readiness_accepts_ready_on_first_probe() {
+        let mut session = Fake::new(&[b"\0"]);
+        assert!(wait_ready(&mut session, Duration::from_millis(10), false).is_ok());
+        assert_eq!(session.writes, [READINESS.to_vec()]);
+    }
+
+    #[test]
+    fn submit_acknowledgement_success_timeout_and_invalid_length() {
+        let timing = Timing { ack: Duration::ZERO, ready: Duration::from_millis(10) };
+        let mut ok = Fake::new(&[b"\0", b"0123456789abcdef"]);
+        assert_eq!(submit(&mut ok, &job(), &timing, false).unwrap()["state"], "acknowledged");
+        let mut empty = Fake::new(&[b"\0", b""]);
+        let err = submit(&mut empty, &job(), &timing, false).unwrap_err();
+        assert_eq!(err.code, "ack_timeout");
+        let mut short = Fake::new(&[b"\0", b"short"]);
+        assert_eq!(submit(&mut short, &job(), &timing, false).unwrap_err().code, "ack_invalid");
+    }
+
+    #[test]
+    fn writes_are_chunked_to_mtu_and_zero_mtu_fails() {
+        let mut session = Fake::new(&[]);
+        session.mtu = 3;
+        write(&mut session, b"abcdefgh", false).unwrap();
+        assert_eq!(session.writes, [b"abc".to_vec(), b"def".to_vec(), b"gh".to_vec()]);
+        session.mtu = 0;
+        assert_eq!(write(&mut session, b"x", false).unwrap_err().code, "transport_write_failed");
+    }
+}
