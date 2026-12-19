@@ -393,8 +393,32 @@ mod tests {
 
     #[test]
     fn static_png_check_rejects_animated_chunk_marker() {
-        let mut png = include_bytes!("../../contract/fixtures/label.png").to_vec();
-        png[12..16].copy_from_slice(b"acTL");
-        assert!(!is_static_png(&png));
+        fn crc32(bytes: &[u8]) -> u32 {
+            let crc = bytes.iter().fold(u32::MAX, |crc, byte| {
+                (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+                    (crc >> 1) ^ if crc & 1 == 1 { 3_988_292_384 } else { 0 }
+                })
+            });
+            !crc
+        }
+
+        let fixture = include_bytes!("../../contract/fixtures/label.png").to_vec();
+        assert!(is_static_png(&fixture));
+
+        let ihdr_len = u32::from_be_bytes(fixture[8..12].try_into().unwrap()) as usize;
+        let insert_at = 8 + 12 + ihdr_len;
+
+        let mut chunk = Vec::new();
+        let chunk_type = *b"acTL";
+        let chunk_data = [2_u32.to_be_bytes(), 0_u32.to_be_bytes()].concat();
+        chunk.extend_from_slice(&8_u32.to_be_bytes());
+        chunk.extend_from_slice(&chunk_type);
+        chunk.extend_from_slice(&chunk_data);
+        chunk.extend_from_slice(&crc32(&[chunk_type.as_slice(), chunk_data.as_slice()].concat()).to_be_bytes());
+
+        let mut animated = fixture;
+        animated.splice(insert_at..insert_at, chunk);
+
+        assert!(!is_static_png(&animated));
     }
 }
