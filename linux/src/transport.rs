@@ -298,3 +298,43 @@ fn wait(fd: RawFd, event: libc::c_short, deadline: Instant) -> io::Result<()> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn serial_nodes_filters_sorts_and_marks_regular_files_unusable() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["rfcomm2", "rfcomm0", "rfcomm", "rfcommX", "rfcomm1a", "other"] {
+            fs::write(dir.path().join(name), b"").unwrap();
+        }
+        let nodes = serial_nodes(dir.path());
+        assert_eq!(nodes.len(), 2);
+        assert!(nodes[0].path.ends_with("rfcomm0"));
+        assert!(nodes[1].path.ends_with("rfcomm2"));
+        assert!(nodes.iter().all(|node| !node.usable));
+        assert!(serial_nodes(&dir.path().join("missing")).is_empty());
+    }
+
+    #[test]
+    fn connect_reports_confirmation_missing_and_open_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rfcomm0");
+        let err = connect(dir.path(), Some(&path), false, Duration::ZERO).err().expect("expected error");
+        assert_eq!(err.code, "confirmation_required");
+        let err = connect(dir.path(), None, true, Duration::ZERO).err().expect("expected error");
+        assert_eq!(err.code, "device_not_found");
+        fs::write(&path, b"").unwrap();
+        let err = connect(dir.path(), Some(&path), true, Duration::ZERO).err().expect("expected error");
+        assert_eq!(err.code, "transport_open_failed");
+        assert!(err.retryable);
+    }
+
+    #[test]
+    fn cvt_maps_negative_to_error_and_nonnegative_to_success() {
+        assert!(cvt(-1).is_err());
+        assert_eq!(cvt(7).unwrap(), 7);
+    }
+}
