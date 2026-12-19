@@ -345,4 +345,80 @@ mod tests {
             "render_failed"
         );
     }
+
+    #[test]
+    fn glyph_maps_whitespace_known_and_unknown_characters() {
+        assert_eq!(glyph(' '), [0; 7]);
+        assert_eq!(glyph('\n'), [0; 7]);
+        assert_eq!(glyph('A'), [14, 17, 17, 31, 17, 17, 17]);
+        assert_eq!(glyph('🙂'), [31, 17, 21, 17, 21, 17, 31]);
+    }
+
+    #[test]
+    fn from_text_rejects_blank_input_and_blank_lines() {
+        assert_eq!(Bitmap::from_text(&[]).err().unwrap().code, "invalid_request");
+        assert_eq!(
+            Bitmap::from_text(&["   ".into()]).err().unwrap().code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn from_text_rejects_more_than_eight_lines() {
+        let lines = vec!["A".to_string(); 9];
+        assert_eq!(
+            Bitmap::from_text(&lines).err().unwrap().code,
+            "invalid_request"
+        );
+    }
+
+    #[test]
+    fn encode_has_expected_layout_for_white_bitmap() {
+        let bitmap = Bitmap::white();
+        let encoded = bitmap.encode();
+        let payload = &encoded[HEADER.len()..encoded.len() - TRAILER.len()];
+        assert!(encoded.starts_with(HEADER));
+        assert!(encoded.ends_with(TRAILER));
+        assert_eq!(payload.len(), WIDTH * (HEIGHT / 8));
+        assert!(payload.iter().all(|byte| *byte == 0xff));
+    }
+
+    #[test]
+    fn preview_round_trip_preserves_text_bitmap() {
+        let bitmap = Bitmap::from_text(&["Edge case".into()]).unwrap();
+        let preview = bitmap.preview().unwrap();
+        let decoded = Bitmap::from_png(&preview).unwrap();
+        assert_eq!(decoded.pixels, bitmap.pixels);
+    }
+
+    #[test]
+    fn static_png_check_rejects_animated_chunk_marker() {
+        fn crc32(bytes: &[u8]) -> u32 {
+            let crc = bytes.iter().fold(u32::MAX, |crc, byte| {
+                (0..8).fold(crc ^ u32::from(*byte), |crc, _| {
+                    (crc >> 1) ^ if crc & 1 == 1 { 3_988_292_384 } else { 0 }
+                })
+            });
+            !crc
+        }
+
+        let fixture = include_bytes!("../../contract/fixtures/label.png").to_vec();
+        assert!(is_static_png(&fixture));
+
+        let ihdr_len = u32::from_be_bytes(fixture[8..12].try_into().unwrap()) as usize;
+        let insert_at = 8 + 12 + ihdr_len;
+
+        let mut chunk = Vec::new();
+        let chunk_type = *b"acTL";
+        let chunk_data = [2_u32.to_be_bytes(), 0_u32.to_be_bytes()].concat();
+        chunk.extend_from_slice(&8_u32.to_be_bytes());
+        chunk.extend_from_slice(&chunk_type);
+        chunk.extend_from_slice(&chunk_data);
+        chunk.extend_from_slice(&crc32(&[chunk_type.as_slice(), chunk_data.as_slice()].concat()).to_be_bytes());
+
+        let mut animated = fixture;
+        animated.splice(insert_at..insert_at, chunk);
+
+        assert!(!is_static_png(&animated));
+    }
 }
