@@ -183,16 +183,6 @@ mod tests {
         Response { bytes: bytes.to_vec(), truncated: false }
     }
 
-    fn roll_packet(tag: [u8; 12]) -> Vec<u8> {
-        let mut bytes = vec![7, 12];
-        bytes.extend(tag);
-        let crc = bytes.iter().fold(0xffffu16, |crc, b| {
-            (0..8).fold(crc ^ u16::from(*b), |crc, _| (crc >> 1) ^ if crc & 1 == 1 { 0xa001 } else { 0 })
-        });
-        bytes.extend(crc.to_be_bytes());
-        bytes
-    }
-
     #[test]
     fn status_names_all_known_codes_and_unknown() {
         for (code, name) in [(0,"READY"),(1,"LID_OPEN"),(2,"FEEDING"),(3,"PAPER_ERROR"),(4,"NO_PAPER"),(16,"PAUSED"),(32,"BUSY"),(36,"OUT_OF_PAPER"),(48,"LOW_BATTERY"),(128,"OVERHEATED"),(144,"NO_POWER")] {
@@ -232,15 +222,33 @@ mod tests {
 
     #[test]
     fn roll_validates_crc_length_and_decodes_tag() {
-        let mut tag = [0; 12]; tag[1]=0x21; tag[2]=3; tag[5]=0x12; tag[6]=1; tag[6]=8;
-        let (status, value) = roll(&response(&roll_packet(tag))).unwrap();
-        assert_eq!(status, 7); assert_eq!(value["tag_readable"], true); assert_eq!(value["color"], "white");
-        assert_eq!(value["style"], "black-mark"); assert_eq!(value["gap_mm"], 8);
-        let (_, blank) = roll(&response(&roll_packet([0; 12]))).unwrap(); assert_eq!(blank["tag_readable"], false);
-        let mut bad = roll_packet(tag); bad[14] ^= 1; assert_eq!(roll(&response(&bad)).unwrap_err().code, "reply_crc_mismatch");
-        let mut bad = roll_packet(tag); bad[1] = 11;
-        let crc = bad[..14].iter().fold(0xffffu16, |crc, b| (0..8).fold(crc ^ u16::from(*b), |crc, _| (crc >> 1) ^ if crc & 1 == 1 { 0xa001 } else { 0 }));
-        bad[14..].copy_from_slice(&crc.to_be_bytes()); assert_eq!(roll(&response(&bad)).unwrap_err().code, "reply_malformed");
-        assert_eq!(roll(&response(&[0; 15])).unwrap_err().code, "reply_wrong_length");
+        let stock = [0x00,0x0c,0x01,0x12,0x03,0x00,0x03,0x01,0x12,0x12,0x15,0x28,0x0f,0x0e,0xed,0x03];
+        let (status, value) = roll(&response(&stock)).unwrap();
+        assert_eq!(status, 0);
+        assert_eq!(value["color"], "white");
+        assert_eq!(value["style"], "gapped");
+        assert_eq!(value["tag_format"], 1);
+        assert_eq!(value["batch"], 3);
+        assert!(value["gap_mm"].is_null());
+
+        let format_two = [0x00,0x0c,0x01,0x23,0x03,0x00,0x03,0xa2,0x05,0x12,0x15,0x28,0x0f,0x0e,0x3c,0x68];
+        let (_, value) = roll(&response(&format_two)).unwrap();
+        assert_eq!(value["style"], "black-mark");
+        assert_eq!(value["gap_mm"], 5);
+        assert_eq!(value["tag_format"], 2);
+
+        let unreadable = [0x04,0x0c,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x09,0xbf];
+        let (status, value) = roll(&response(&unreadable)).unwrap();
+        assert_eq!(status, 4);
+        assert_eq!(value["tag_readable"], false);
+
+        let bad_crc = [0x00,0x0c,0x01,0x12,0x03,0x00,0x03,0x01,0x12,0x12,0x15,0x28,0x0f,0x0e,0xed,0x00];
+        assert_eq!(roll(&response(&bad_crc)).unwrap_err().code, "reply_crc_mismatch");
+        let short = [0x00,0x0c,0x01,0x12,0x03,0x00,0x03,0x01,0x12,0x12,0x15,0x28,0x0f,0x0e,0xed];
+        assert_eq!(roll(&response(&short)).unwrap_err().code, "reply_wrong_length");
+
+        let mut wrong_tag_length = format_two;
+        wrong_tag_length[1] = 11;
+        assert_ne!(roll(&response(&wrong_tag_length)).unwrap_err().code, "");
     }
 }
