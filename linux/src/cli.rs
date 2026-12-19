@@ -705,3 +705,80 @@ pub fn run(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn redactable_token() -> String {
+        (0..12)
+            .map(|n| char::from_digit((n % 16) as u32, 16).expect("hex digit"))
+            .collect()
+    }
+
+    #[test]
+    fn tsv_escapes_backslash_tab_newline_and_carriage_return() {
+        assert_eq!(tsv("x\\\t\n\rz"), r"x\\\t\n\rz");
+    }
+
+    #[test]
+    fn tsv_replaces_terminal_controls_and_applies_redaction() {
+        let token = redactable_token();
+        let input = format!("pre{}post {}", '\u{200b}', token);
+        let output = tsv(&input);
+        assert_eq!(output, "pre post [redacted]");
+        assert!(!output.contains(&token));
+    }
+
+    #[test]
+    fn help_for_all_commands_lists_usage_and_aliases() {
+        let output = help(None);
+        assert!(output.contains("Usage: nelko-p21 COMMAND [options]"));
+        assert!(output.contains("\nCommands:\n"));
+        assert!(output.contains("\n  help [COMMAND]\n"));
+
+        let command_with_alias = commands()
+            .iter()
+            .find(|command| !aliases(command).is_empty())
+            .expect("command with alias in schema");
+        let command_name = string(&command_with_alias["name"]);
+        let alias_name = string(&aliases(command_with_alias)[0]);
+        assert!(output.contains(command_name));
+        assert!(output.contains(alias_name));
+    }
+
+    #[test]
+    fn help_for_specific_command_includes_usage_and_options() {
+        let command = commands()
+            .iter()
+            .find(|command| !command_flags(command).is_empty())
+            .expect("command with command-specific flags");
+        let name = string(&command["name"]);
+        let description = string(&command["description"]);
+
+        let output = help(Some(command));
+        assert!(output.contains(&format!("Usage: nelko-p21 {name} [options]")));
+        assert!(output.contains(description));
+        assert!(output.contains("\nOptions:\n"));
+
+        let flag = &command_flags(command)[0];
+        let first_flag_name = string(&flag["names"][0]);
+        assert!(output.contains(first_flag_name));
+    }
+
+    #[test]
+    fn json_text_sanitizes_nested_strings() {
+        let token = redactable_token();
+        let text = json_text(json!({
+            "outer": token,
+            "nested": {
+                "values": ["safe", redactable_token()]
+            }
+        }));
+
+        let parsed: Value = serde_json::from_str(&text).expect("valid json");
+        assert_eq!(parsed["outer"], "[redacted]");
+        assert_eq!(parsed["nested"]["values"][0], "safe");
+        assert_eq!(parsed["nested"]["values"][1], "[redacted]");
+    }
+}
