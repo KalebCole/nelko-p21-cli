@@ -180,11 +180,13 @@ mod tests {
     }
     fn batch(data:&[u8], max:usize)->Result<Vec<Job>> { let d=Dir::new(); let p=d.path().join("batch.ndjson"); fs::write(&p,data).unwrap(); prepare_batch(&p,max,&mut 0) }
     #[test] fn batch_text_png_crlf_and_relative_png() {
-        let d=Dir::new(); fs::write(d.path().join("img.png"), b"not png").unwrap();
+        let d=Dir::new();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/fixtures/label.png");
+        fs::copy(fixture, d.path().join("img.png")).unwrap();
         let p=d.path().join("batch"); fs::write(&p,b"{\"text\":[\"hi\"]}\r\n{\"png\":\"img.png\"}\r\n").unwrap();
         assert!(prepare_batch(&p,2,&mut 0).is_ok());
     }
-    #[test] fn batch_empty_rejected() { assert_eq!(batch(b"",2).unwrap_err().code,"invalid_request"); }
+    #[test] fn batch_empty_rejected() { let err = batch(b"",2).err().expect("expected an error"); assert_eq!(err.code,"invalid_request"); }
     #[test] fn batch_non_utf8_rejected() { assert!(batch(b"\xff",2).is_err()); }
     #[test] fn batch_blank_line_rejected() { assert!(batch(b"{\"text\":[]}\n\n",3).is_err()); }
     #[test] fn batch_non_object_rejected() { assert!(batch(b"[]\n",2).is_err()); }
