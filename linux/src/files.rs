@@ -184,15 +184,44 @@ mod tests {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../contract/fixtures/label.png");
         fs::copy(fixture, d.path().join("img.png")).unwrap();
         let p=d.path().join("batch"); fs::write(&p,b"{\"text\":[\"hi\"]}\r\n{\"png\":\"img.png\"}\r\n").unwrap();
-        assert!(prepare_batch(&p,2,&mut 0).is_ok());
+        assert_eq!(prepare_batch(&p,2,&mut 0).unwrap().len(), 2);
     }
-    #[test] fn batch_empty_rejected() { let err = batch(b"",2).err().expect("expected an error"); assert_eq!(err.code,"invalid_request"); }
-    #[test] fn batch_non_utf8_rejected() { assert!(batch(b"\xff",2).is_err()); }
-    #[test] fn batch_blank_line_rejected() { assert!(batch(b"{\"text\":[]}\n\n",3).is_err()); }
-    #[test] fn batch_non_object_rejected() { assert!(batch(b"[]\n",2).is_err()); }
-    #[test] fn batch_two_fields_rejected() { assert!(batch(b"{\"text\":[],\"png\":\"x\"}\n",2).is_err()); }
-    #[test] fn batch_bad_text_rejected() { assert!(batch(b"{\"text\":[1]}\n",2).is_err()); }
-    #[test] fn batch_long_record_rejected() { let mut x=vec![b' ';16385]; x.push(b'\n'); assert!(batch(&x,2).is_err()); }
-    #[test] fn batch_over_max_rejected() { assert!(batch(b"{\"text\":[]}\n{\"text\":[]}\n",1).is_err()); }
-    #[test] fn batch_missing_png_rejected() { assert!(batch(b"{\"png\":\"missing.png\"}\n",2).is_err()); }
+    #[test] fn batch_empty_rejected() {
+        let err = batch(b"",2).err().expect("expected an error");
+        assert_eq!(err.code,"invalid_request");
+        assert!(err.message.contains("nonempty UTF-8 NDJSON"));
+    }
+    #[test] fn batch_non_utf8_rejected() {
+        let err = batch(b"\xff",2).err().expect("expected an error");
+        assert!(err.message.contains("nonempty UTF-8 NDJSON"));
+    }
+    #[test] fn batch_blank_line_rejected() {
+        let err = batch(b"{\"text\":[\"hi\"]}\n\n{\"text\":[\"hi\"]}\n",3).err().expect("expected an error");
+        assert!(err.message.contains("NDJSON line must be an object"));
+    }
+    #[test] fn batch_non_object_rejected() {
+        let err = batch(b"[]\n",2).err().expect("expected an error");
+        assert!(err.message.contains("NDJSON line must be an object"));
+    }
+    #[test] fn batch_two_fields_rejected() {
+        let err = batch(b"{\"text\":[\"hi\"],\"png\":\"x\"}\n",2).err().expect("expected an error");
+        assert!(err.message.contains("exactly one png or text field"));
+    }
+    #[test] fn batch_bad_text_rejected() {
+        let err = batch(b"{\"text\":[1]}\n",2).err().expect("expected an error");
+        assert!(err.message.contains("array of text lines"));
+    }
+    #[test] fn batch_long_record_rejected() {
+        let mut x=vec![b' ';16385]; x.push(b'\n');
+        let err = batch(&x,2).err().expect("expected an error");
+        assert!(err.message.contains("NDJSON line must be an object"));
+    }
+    #[test] fn batch_over_max_rejected() {
+        let err = batch(b"{\"text\":[\"hi\"]}\n{\"text\":[\"hi\"]}\n",1).err().expect("expected an error");
+        assert!(err.message.contains("job count limit"));
+    }
+    #[test] fn batch_missing_png_rejected() {
+        let err = batch(b"{\"png\":\"missing.png\"}\n",2).err().expect("expected an error");
+        assert!(err.message.contains("Could not open the PNG file"));
+    }
 }
