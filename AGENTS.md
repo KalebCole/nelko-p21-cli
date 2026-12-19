@@ -52,7 +52,8 @@
 
 - Do not run commands that connect to or print on hardware.
 - Do not run commands that require `--yes`.
-- Use offline commands only.
+- For hardware checks, use offline commands only: never connect to or print on the printer.
+- Toolchain setup and build dependency downloads may use the network, including `rustup target add x86_64-unknown-linux-musl`.
 
 ## Workflow expectations
 
