@@ -141,3 +141,56 @@ pub fn prepare_batch(path: &Path, maximum: usize, index: &mut usize) -> Result<V
     }
     Ok(jobs)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+
+    struct Dir(PathBuf);
+    impl Dir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("nelko-files-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn path(&self) -> &Path { &self.0 }
+    }
+    impl Drop for Dir { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    #[test] fn valid_path_rules() { assert!(!valid_path("")); assert!(!valid_path("a\0b")); assert!(valid_path("a/b")); }
+    #[test] fn absolute_resolves_and_normalizes() {
+        let p = absolute(Path::new("a/../b")).unwrap();
+        assert!(p.is_absolute());
+        assert!(p.ends_with("b"));
+    }
+    #[test] fn write_new_creates_bytes() {
+        let d=Dir::new(); let p=d.path().join("out");
+        write_new(&p,b"synthetic","write_failed").unwrap();
+        assert_eq!(fs::read(p).unwrap(), b"synthetic");
+    }
+    #[test] fn write_new_conflict_preserves_file_and_cleans_stage() {
+        let d=Dir::new(); let p=d.path().join("out"); fs::write(&p,b"prior").unwrap();
+        assert_eq!(write_new(&p,b"new","write_failed").unwrap_err().code,"output_conflict");
+        assert_eq!(fs::read(&p).unwrap(), b"prior");
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(),1);
+    }
+    fn batch(data:&[u8], max:usize)->Result<Vec<Job>> { let d=Dir::new(); let p=d.path().join("batch.ndjson"); fs::write(&p,data).unwrap(); prepare_batch(&p,max,&mut 0) }
+    #[test] fn batch_text_png_crlf_and_relative_png() {
+        let d=Dir::new(); fs::write(d.path().join("img.png"), b"not png").unwrap();
+        let p=d.path().join("batch"); fs::write(&p,b"{\"text\":[\"hi\"]}\r\n{\"png\":\"img.png\"}\r\n").unwrap();
+        assert!(prepare_batch(&p,2,&mut 0).is_ok());
+    }
+    #[test] fn batch_empty_rejected() { assert_eq!(batch(b"",2).unwrap_err().code,"invalid_request"); }
+    #[test] fn batch_non_utf8_rejected() { assert!(batch(b"\xff",2).is_err()); }
+    #[test] fn batch_blank_line_rejected() { assert!(batch(b"{\"text\":[]}\n\n",3).is_err()); }
+    #[test] fn batch_non_object_rejected() { assert!(batch(b"[]\n",2).is_err()); }
+    #[test] fn batch_two_fields_rejected() { assert!(batch(b"{\"text\":[],\"png\":\"x\"}\n",2).is_err()); }
+    #[test] fn batch_bad_text_rejected() { assert!(batch(b"{\"text\":[1]}\n",2).is_err()); }
+    #[test] fn batch_long_record_rejected() { let mut x=vec![b' ';16385]; x.push(b'\n'); assert!(batch(&x,2).is_err()); }
+    #[test] fn batch_over_max_rejected() { assert!(batch(b"{\"text\":[]}\n{\"text\":[]}\n",1).is_err()); }
+    #[test] fn batch_missing_png_rejected() { assert!(batch(b"{\"png\":\"missing.png\"}\n",2).is_err()); }
+}
