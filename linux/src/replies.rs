@@ -174,3 +174,73 @@ fn length_failure(reply: &Response, command: &str, expected: usize, at_least: bo
         "received_bytes": reply.bytes.len(), "truncated": reply.truncated,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn response(bytes: &[u8]) -> Response {
+        Response { bytes: bytes.to_vec(), truncated: false }
+    }
+
+    fn roll_packet(tag: [u8; 12]) -> Vec<u8> {
+        let mut bytes = vec![7, 12];
+        bytes.extend(tag);
+        let crc = bytes.iter().fold(0xffffu16, |crc, b| {
+            (0..8).fold(crc ^ u16::from(*b), |crc, _| (crc >> 1) ^ if crc & 1 == 1 { 0xa001 } else { 0 })
+        });
+        bytes.extend(crc.to_be_bytes());
+        bytes
+    }
+
+    #[test]
+    fn status_names_all_known_codes_and_unknown() {
+        for (code, name) in [(0,"READY"),(1,"LID_OPEN"),(2,"FEEDING"),(3,"PAPER_ERROR"),(4,"NO_PAPER"),(16,"PAUSED"),(32,"BUSY"),(36,"OUT_OF_PAPER"),(48,"LOW_BATTERY"),(128,"OVERHEATED"),(144,"NO_POWER")] {
+            assert_eq!(status_name(code), name);
+        }
+        assert_eq!(status_name(255), "unknown");
+    }
+
+    #[test]
+    fn status_validates_exact_and_truncated_replies() {
+        assert_eq!(status(&response(&[3])).unwrap(), 3);
+        assert_eq!(status(&response(&[3, 4])).unwrap_err().code, "reply_wrong_length");
+        let mut truncated = response(&[3]); truncated.truncated = true;
+        assert_eq!(status(&truncated).unwrap_err().code, "reply_wrong_length");
+    }
+
+    #[test]
+    fn battery_parses_and_validates_fields_and_framing() {
+        let value = battery(&response(b"battery \x87\x01\r\n")).unwrap();
+        assert_eq!(value["percent"], 87); assert_eq!(value["charging"], true);
+        for bad in [b"BATTERY \xfa\x00\r\n".as_slice(), b"BATTERY \x80\x02\r\n"] { assert!(battery(&response(bad)).is_err()); }
+        assert_eq!(battery(&response(b"NOPE 80\r\n")).unwrap_err().code, "reply_wrong_prefix");
+        assert_eq!(battery(&response(b"BATTERY \x80\x00")).unwrap_err().code, "reply_malformed");
+        assert_eq!(battery(&response(b"BATTERY \x80\x00x\r\n")).unwrap_err().code, "reply_wrong_length");
+    }
+
+    #[test]
+    fn config_parses_mapping_and_rejects_invalid_data() {
+        let value = config(&response(b"CONFIG \x02\x58\x01\x02\x03\x04\x05\x06\x02\x01\r\n")).unwrap();
+        assert_eq!(value["dpi"], 600); assert_eq!(value["hardware_version"], "1.2.3");
+        assert_eq!(value["firmware_version"], "4.5.6"); assert_eq!(value["auto_off_minutes"], 30); assert_eq!(value["beep"], true);
+        let value = config(&response(b"CONFIG \x00\x01\x01\x02\x03\x04\x05\x06\x09\x00\r\n")).unwrap();
+        assert!(value["auto_off_minutes"].is_null());
+        assert_eq!(config(&response(b"CONFIG \x00\x01\x01\x02\x03\x04\x05\x06\x00\x02\r\n")).unwrap_err().code, "reply_malformed");
+        assert!(config(&response(b"CONFIG \x00\r\n")).is_err());
+    }
+
+    #[test]
+    fn roll_validates_crc_length_and_decodes_tag() {
+        let mut tag = [0; 12]; tag[1]=0x21; tag[2]=3; tag[5]=0x12; tag[6]=1; tag[6]=8;
+        let (status, value) = roll(&response(&roll_packet(tag))).unwrap();
+        assert_eq!(status, 7); assert_eq!(value["tag_readable"], true); assert_eq!(value["color"], "white");
+        assert_eq!(value["style"], "black-mark"); assert_eq!(value["gap_mm"], 8);
+        let (_, blank) = roll(&response(&roll_packet([0; 12]))).unwrap(); assert_eq!(blank["tag_readable"], false);
+        let mut bad = roll_packet(tag); bad[14] ^= 1; assert_eq!(roll(&response(&bad)).unwrap_err().code, "reply_crc_mismatch");
+        let mut bad = roll_packet(tag); bad[1] = 11;
+        let crc = bad[..14].iter().fold(0xffffu16, |crc, b| (0..8).fold(crc ^ u16::from(*b), |crc, _| (crc >> 1) ^ if crc & 1 == 1 { 0xa001 } else { 0 }));
+        bad[14..].copy_from_slice(&crc.to_be_bytes()); assert_eq!(roll(&response(&bad)).unwrap_err().code, "reply_malformed");
+        assert_eq!(roll(&response(&[0; 15])).unwrap_err().code, "reply_wrong_length");
+    }
+}
